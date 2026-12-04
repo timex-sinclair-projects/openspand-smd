@@ -4,9 +4,13 @@ A minimal, known-good HDMI output for the RP2350 on the OpenSpand Card v0.2, as 
 Arduino sketch. Use it to tell apart the three suspects when a display shows nothing:
 the code, the Arduino tools, or the board.
 
-The video code is ported from the card's bring-up firmware, which showed a picture
-and played sound on an HDMI monitor from a v0.2 card. This Arduino build has not been
-run on a card yet.
+The video code is ported from the card's bring-up firmware.
+
+**Status: tested on a v0.2 card (2026-12-04).** The HDMI-with-tone UF2, flashed with
+picotool, showed the test card and played the tone on an HDMI monitor. The serial line
+read PASS: 252 MHz system clock, 126 MHz HSTX, 60.00 frames/s, worst line fill 25 us,
+never behind. The DVI-only UF2 has not been run yet. It uses the same clocks and timing,
+without the HDMI interrupt.
 
 ## Quick test: no Arduino IDE needed
 
@@ -36,12 +40,15 @@ same way. It sends plain DVI: the same picture with no sound and no HDMI extras.
 The sketch keeps USB working. Open a serial monitor on the card's port (any baud
 rate) and every two seconds it prints a line like:
 
-    PASS  HDMI  sys 252000 kHz, HSTX 126000 kHz, 60.00 frames/s (expect 252000, 126000, 60.00), worst line fill 9 us of 31.7, behind 0 times
+    PASS  HDMI  sys 252000 kHz, HSTX 126000 kHz, 60.00 frames/s (expect 252000, 126000, 60.00), worst line fill 25 us of 31.7, behind 0 times
 
 On a Mac: `screen /dev/cu.usbmodem* 115200` (quit with Ctrl-A then K).
 
-"Behind" should stay at 0. If it climbs, the HDMI interrupt can't keep up and the
-picture may drop out; the DVI build has no interrupt and can't fall behind.
+The frame rate may read 59.99 now and then; that's measurement rounding. "Behind"
+should stay at 0. The worst line fill was 25 us on the test card; a single slow line
+is fine, as the interrupt works 8 lines ahead. If "behind" climbs, the HDMI interrupt
+can't keep up and the picture may drop out; the DVI build has no interrupt and can't
+fall behind.
 
 ## Building it in the Arduino IDE
 
