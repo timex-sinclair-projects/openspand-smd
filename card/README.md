@@ -240,8 +240,11 @@ The DVI code is in `dvi_impl.h` ([issue 12](https://github.com/timex-sinclair-pr
   its T-state and its line into a 4,096-entry ring. Ending VSYNC adds a frame marker.
 - **Frame buffers, on core 0.** Three 320 x 240 1-bit buffers (28,800 bytes) avoid tearing:
   one shown, one ready, one being drawn. The first byte of a line, captured at T-state t,
-  lands at x = 2(t - 55), snapped to the 8-pixel character grid; the rest of the line
-  follows 8 pixels apart. Core 1 reads t a little after the byte goes out, and that delay
+  is snapped to its 4 T-state character slot, (t + 2) / 4; the rest of the line follows 8
+  pixels apart. Where lines start depends on the machine and on the program's display
+  routine (with a fixed start, Zoust sat a character left of centre on a TS1500), so each frame counts
+  its line starts, and the most common slot is drawn 32 pixels in, which centres a
+  32-byte line. Like the vertical position, it only moves once three frames agree. Core 1 reads t a little after the byte goes out, and that delay
   varies by a T-state or two, which once shifted single pixel rows by half a character.
   t counts from the raster's restart at INTACK and wraps every 207 T-states with the
   raster, since hi-res drivers don't take an interrupt on every line. Vertically, a
@@ -252,11 +255,15 @@ The DVI code is in `dvi_impl.h` ([issue 12](https://github.com/timex-sinclair-pr
   RAM free.
 - **Output.** HSTX, fed by DMA with its TMDS encoder on, sends 640 x 480 at 60 Hz. A DMA
   interrupt at the start of every line (DMA_IRQ_1, on core 0, since core 1 is servicing
-  the Z80 bus) fills the HDMI packets ahead (see Sound) and drains up to 64 ring entries
-  into the frame being drawn. On picture lines it also renders a line two rows ahead from
-  1 bit to RGB332, doubling each pixel, into one of four line buffers. About six lines
-  before the first picture line it swaps to the newest ready frame. Draining a share on
-  every blank line, rather than all at once, keeps the packet fills on time. A frame only
+  the Z80 bus) fills the HDMI packets ahead (see Sound). On picture lines it also renders
+  a line two rows ahead from 1 bit to RGB332, doubling each pixel, into one of four line
+  buffers. About six lines before the first picture line it swaps to the newest ready
+  frame. It then raises a spare IRQ at the lowest priority, which drains up to 64 ring
+  entries into the frame being drawn, so that work (and clearing a finished frame) can't
+  make the line interrupt late. Nothing on this path may run from flash: a cache miss
+  there can stall for microseconds while core 0 runs the PSGs, and a late line interrupt
+  loses the picture. So `dvi_impl.h` has its own RAM `memset` and raises the spare IRQ
+  with a register write rather than `irq_set_pending`. A frame only
   counts if it held at least 256 pixel bytes: in
   FAST mode the ROM still starts and ends VSYNC for each keyboard scan, and the empty
   frames between would otherwise flash. (A test on frame length failed on a TS1500.) After six output frames (100 ms) with

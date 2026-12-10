@@ -349,7 +349,7 @@ diff -ruN a/audio_impl.h b/audio_impl.h
 diff -ruN a/dvi_impl.h b/dvi_impl.h
 --- a/dvi_impl.h
 +++ b/dvi_impl.h
-@@ -0,0 +1,509 @@
+@@ -0,0 +1,580 @@
 +/*
 +DVI out over HSTX for the OpenSpand Card v0.2, in place of upstream's composite video.
 +
@@ -380,6 +380,7 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +#include "hardware/clocks.h"
 +#include "hardware/dma.h"
 +#include "hardware/irq.h"
++#include "hardware/structs/nvic.h"
 +#include "hardware/pll.h"
 +#include "hardware/resets.h"
 +#include "hardware/structs/bus_ctrl.h"
@@ -388,12 +389,36 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +#include "pins.h"
 +#include "globals.h"
 +#include "audio.h"
++#include <string.h>
++
++// The library memset runs from flash. A flash read that misses the XIP cache can stall
++// for microseconds while core 0 runs the PSGs (also from flash), and whether it misses
++// depends on where the linker puts things: once, an unrelated change made the line
++// interrupt late and the monitor lost the picture. So the HDMI code uses this RAM copy.
++static void __not_in_flash_func(dvi_memset)(void *dst, int c, size_t n)
++{
++    uint8_t *d = (uint8_t *)dst;
++    uint32_t w = (uint8_t)c * 0x01010101u;
++    while (n && ((uintptr_t)d & 3)) {
++        *d++ = (uint8_t)c;
++        n--;
++    }
++    for (; n >= 4; n -= 4, d += 4)
++        *(volatile uint32_t *)d = w; // volatile: keep GCC from turning this back into memset
++    while (n--)
++        *d++ = (uint8_t)c;
++}
++#define memset dvi_memset
 +#include "hdmi_packet.h"
 +
-+// Where the 320 x 240 window sits in the ZX81 picture, two pixels per T-state. On the
-+// TS1000s tried, the first byte of a line reads 70 to 73 T-states after INTACK; 55 centres its 256 pixels.
-+// Keep it 3 mod 4: a line is placed by its first byte, snapped to 4 T-states (dvi_fb_put).
-+#define DVI_FIRST_TSTATE    55
++// Horizontally, two pixels per T-state. A line is placed by the T-state of its first
++// byte, snapped to the ZX81's 4 T-state character slots. Where lines start depends on the
++// machine and on the program's display routine, so each frame counts its line starts and
++// the most common slot goes to column DVI_LEFT_COL, which centres a 32-byte line in 320.
++// On the TS1000s tried, the first byte reads 70 to 73 T-states after INTACK: slot 18.
++#define DVI_START_SLOTS     53   // (t + 2) / 4 for t in 0..206
++#define DVI_FIRST_SLOT      18   // until a frame says otherwise
++#define DVI_LEFT_COL        4
 +// Vertically, the picture is placed by its first display line, which comes 56 lines
 +// after VSYNC ends on a TS1000 but about 16 sooner on a TS1500. The first line with
 +// pixel bytes is tracked frame by frame (see dvi_drain) and put at row DVI_TOP_ROW,
@@ -457,6 +482,9 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +static int dviAnchor = DVI_FIRST_LINE;     // display line drawn at DVI_TOP_ROW
 +static int dviFrameFirst = -1;             // first line with bytes in this frame
 +static int dviAnchorNew = -1, dviAnchorVotes;
++static int dviSlot = DVI_FIRST_SLOT;       // line-start slot drawn at DVI_LEFT_COL
++static uint16_t dviStarts[DVI_START_SLOTS]; // this frame's line starts, by slot
++static int dviSlotNew = -1, dviSlotVotes;
 +
 +// Bit 7 of a byte is its leftmost pixel, as in the ZX81; 1 is white.
 +static __force_inline void dvi_fb_put(uint32_t v)
@@ -466,7 +494,11 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +        dviLastLine = line;
 +        if (dviFrameFirst < 0 || line < dviFrameFirst)
 +            dviFrameFirst = line;
-+        dviColumn = ((int)(v >> 8 & 0x1FF) - DVI_FIRST_TSTATE + 1 + 4 * 64) / 4 - 64;
++        unsigned slot = ((v >> 8 & 0x1FF) + 2) / 4;
++        if (slot >= DVI_START_SLOTS)
++            slot = DVI_START_SLOTS - 1;
++        dviStarts[slot]++;
++        dviColumn = (int)slot - dviSlot + DVI_LEFT_COL;
 +    } else {
 +        dviColumn++;
 +    }
@@ -500,9 +532,30 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +            dviFrameBytes = 0;
 +            int first = dviFrameFirst;
 +            dviFrameFirst = -1;
++            // The most common line start this frame (the earliest, on a tie).
++            unsigned most = 0;
++            int mode = dviSlot;
++            for (int i = 0; i < DVI_START_SLOTS; i++) {
++                if (dviStarts[i] > most) {
++                    most = dviStarts[i];
++                    mode = i;
++                }
++                dviStarts[i] = 0;
++            }
 +            if (bytes < DVI_FRAME_BYTES_MIN) {
 +                dvi_fb_clear(dviDraw);
 +                continue;
++            }
++            if (mode == dviSlot) {
++                dviSlotVotes = 0;
++            } else if (mode == dviSlotNew) {
++                if (++dviSlotVotes >= DVI_ANCHOR_FRAMES) {
++                    dviSlot = mode;
++                    dviSlotVotes = 0;
++                }
++            } else {
++                dviSlotNew = mode;
++                dviSlotVotes = 1;
 +            }
 +            if (first == dviAnchor) {
 +                dviAnchorVotes = 0;
@@ -707,6 +760,20 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +// X) it points at block X + 1 or X + 2, for picture line y (slot block blank + 2y) at
 +// blank + 2y + 1 or + 2. Picture lines come out exact; a blank line may read one late.
 +static bool dviFrameDone;
++static int dviDrainIrq;
++
++// irq_set_pending is in flash; this is what it does on the Arm cores.
++static __force_inline void dvi_drain_raise(void)
++{
++    nvic_hw->ispr[dviDrainIrq / 32] = 1u << (dviDrainIrq % 32);
++}
++
++// Copying captured bytes into the frame buffer isn't tied to the line: it runs in a
++// spare IRQ at the lowest priority, raised each line, so the line interrupt stays short.
++static void __not_in_flash_func(dvi_drain_irq)(void)
++{
++    dvi_drain(64);
++}
 +
 +static void __not_in_flash_func(dvi_line_irq)(void)
 +{
@@ -728,10 +795,8 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +    }
 +
 +    if (line < blank) {
-+        // The vertical blank, 1.4 ms: catch up on the ring a share at a time (one long
-+        // drain would hold up the island fills), then show the newest frame in time
-+        // for the first picture line.
-+        dvi_drain(64);
++        // Show the newest frame in time for the first picture line.
++        dvi_drain_raise();
 +        if (line >= blank - 6 && !dviFrameDone) {
 +            dviFrameDone = true;
 +            dvi_new_frame();
@@ -747,7 +812,7 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +        if (fbY < DVI_FB_H)
 +            dvi_render(fbY);
 +    }
-+    dvi_drain(64);
++    dvi_drain_raise();
 +}
 +
 +// Call right after set_sys_clock_khz(208 MHz), before any peripheral is set up.
@@ -827,6 +892,10 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +                                   (uint32_t)&dma_hw->ch[dviControl].al3_read_addr_trig, 1,
 +                                   (uint32_t)&dviListStart};
 +
++    dviDrainIrq = user_irq_claim_unused(true);
++    irq_set_exclusive_handler(dviDrainIrq, dvi_drain_irq);
++    irq_set_priority(dviDrainIrq, PICO_LOWEST_IRQ_PRIORITY);
++    irq_set_enabled(dviDrainIrq, true);
 +    dma_channel_set_irq1_enabled(dviData, true);
 +    irq_add_shared_handler(DMA_IRQ_1, dvi_line_irq, PICO_SHARED_IRQ_HANDLER_HIGHEST_ORDER_PRIORITY);
 +    irq_set_priority(DMA_IRQ_1, 0);
@@ -857,6 +926,8 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +    for (unsigned pin = HSTX_PIN_0; pin <= HSTX_PIN_7; pin++)
 +        gpio_set_function(pin, GPIO_FUNC_HSTX);
 +}
++
++#undef memset
 +
 +#endif // _DVI_IMPL_H_
 diff -ruN a/globals.h b/globals.h
