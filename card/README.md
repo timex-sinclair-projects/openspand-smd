@@ -170,7 +170,9 @@ as 640 x 480 DVI at 60 Hz. The ZX81's own video output should still work too, as
 makes that picture from the bytes the card puts on the bus. It builds with arduino-pico.
 On a TS1000 it boots to the K cursor: from a cold start, after the TS1000 is power-cycled
 with USB connected, and from the reset button (2026-11-23). The DVI picture shows the
-boot screen centred, in full white (2026-11-23). Nothing else has been tested yet.
+boot screen centred, in full white (2026-11-23). On a TS1500 and a second card
+(2026-12-10) it loads from the microSD, plays a ZON X-81 program's sound over HDMI, and
+shows WRX hi-res (Dungeon of Ymir, once OpenSpand's own settings are right for it).
 
 - **Bus**: pins as in `firmware/pins.h`. Data is still the low byte of the GPIO registers.
   The control lines, on GPIO32..39, are read from the high input register. The address is
@@ -196,7 +198,7 @@ boot screen centred, in full white (2026-11-23). Nothing else has been tested ye
   stray zero byte. The DVI build has no USB either, so `Serial` is a stub that discards
   everything. The `$` serial file server is off, as it would wait until the watchdog
   reset the card.
-- **Sound**: the AY registers work, but nothing is rendered until there is HDMI audio.
+- **Sound**: goes out as HDMI audio (see Sound, below).
 
 Upstream's 0.51.4 release was built with arduino-pico 6.3.2 for "Olimex Pico2XL" at -O3.
 Unpatched upstream built that way gives a UF2 the same size as the release (410,112
@@ -248,12 +250,14 @@ The DVI code is in `dvi_impl.h` ([issue 12](https://github.com/timex-sinclair-pr
   TS1500. It only moves once three frames agree. A frame marker makes the drawn buffer
   ready and clears the next one to the border colour. The sketch leaves about 86 KB of
   RAM free.
-- **Output.** HSTX, fed by DMA with its TMDS encoder on, sends 640 x 480 at 60 Hz. The DMA
-  interrupt for each picture row (DMA_IRQ_1, on core 0, since core 1 is servicing the
-  Z80 bus) renders a line two rows ahead from 1 bit to RGB332, doubling each pixel, into
-  one of four line buffers, and drains up to 64 ring entries into the frame being drawn.
-  At the last row it drains up to 1,024 more, within the vertical blank, and swaps to the
-  newest ready frame. A frame only counts if it held at least 256 pixel bytes: in
+- **Output.** HSTX, fed by DMA with its TMDS encoder on, sends 640 x 480 at 60 Hz. A DMA
+  interrupt at the start of every line (DMA_IRQ_1, on core 0, since core 1 is servicing
+  the Z80 bus) fills the HDMI packets ahead (see Sound) and drains up to 64 ring entries
+  into the frame being drawn. On picture lines it also renders a line two rows ahead from
+  1 bit to RGB332, doubling each pixel, into one of four line buffers. About six lines
+  before the first picture line it swaps to the newest ready frame. Draining a share on
+  every blank line, rather than all at once, keeps the packet fills on time. A frame only
+  counts if it held at least 256 pixel bytes: in
   FAST mode the ROM still starts and ends VSYNC for each keyboard scan, and the empty
   frames between would otherwise flash. (A test on frame length failed on a TS1500.) After six output frames (100 ms) with
   no new ZX81 frame, as in FAST mode, the output goes black, as a TV does with no
@@ -276,13 +280,30 @@ The DVI code is in `dvi_impl.h` ([issue 12](https://github.com/timex-sinclair-pr
   is. The lanes go D0 on bits 3/2, D1 on 5/4, D2 on 7/6 and the clock on 1/0, positive on
   the odd bit.
 
-Still needed:
+### Sound
 
-- **Sound as HDMI audio**: the AY and beeper output that went to I2S goes into HDMI data
-  islands instead, as in [pico_hdmi](https://github.com/fliperama86/pico_hdmi) and
-  [frank-hdmi-audio](https://github.com/rh1tech/frank-hdmi-audio). Strictly this sends HDMI
-  rather than DVI, which every HDMI display takes. A DVI-only monitor shows the picture and
-  stays silent.
+The card has no I2S DAC, so the sound OpenSpand made for it (two emulated AY-3-8910 or
+YM2149 chips, as on a ZON X-81, and the Lambda 8300 beeper) goes out as HDMI audio, which
+the monitor plays. Strictly the card now sends HDMI rather than DVI. Every HDMI display
+takes that; a DVI-only monitor would show the picture and stay silent.
+
+- **Samples.** With no I2S pins defined, `audio_impl.h` runs the PSGs at 48 kHz instead of
+  47,794 Hz and a 1 ms timer keeps a 512-sample ring about 4 ms full. The timer interrupt
+  sits below the DVI one. A PSG with all three volumes at 0 isn't run at all: at high
+  quality, emu2149 steps the chip about four times a sample, a real load on core 0.
+- **Packets.** Each line's hsync pulse carries one HDMI data island: the AVI and audio
+  InfoFrames once a frame, audio clock regeneration (N 6144, CTS 25200) seven times, and
+  otherwise one or two stereo samples, 800 a frame. A line's blanking is a command list in
+  one of 15 slots, which the line interrupt fills 7 or 8 lines ahead. The packet code,
+  `hdmi_packet.h`, is a copy of the one in [firmware/bringup](firmware/bringup/README.md),
+  whose `hdmi` test and host test check it. The line interrupt uses its table-driven ECC and
+  byte-wise encoder.
+- **No NOP padding.** Every slot's DMA block sends exactly that line's words. With nothing
+  else to send, HSTX spends a clock on each NOP, which stretched lines and lost the picture
+  in bring-up.
+
+Tested: a ZON X-81 program (Zoust) on a TS1500 sounds right. Not yet tried: the Lambda
+beeper modes, a program that uses both PSGs, and long sound with SD loading at once.
 
 ## Regenerating
 
