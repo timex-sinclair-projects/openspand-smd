@@ -486,9 +486,9 @@ MREQ sample to the output enable is still 7 instructions, as in hdmi-9. A memory
 gains one table load.
 
 To check on the TS1500, with the listener: with RAM size 16K and the option on, a byte
-POKEd at 8000h should PEEK back unchanged (with the option off the card's ROM mirror
-is ANDed in: D3h at 8000h, so 170 reads as 130 and 85 as 81); reads of 8000h..BFFFh
-should be steady at the first sample.
+POKEd at 8000h should PEEK back unchanged; reads of 8000h..BFFFh should be steady at
+the first sample. (I also wrote here that with the option off the card's ROM would be
+ANDed in, so 170 would read as 130. That was wrong: see the memory test below.)
 
 RAMTOP is no test, though I first asked for it: no ZX81, TS1000 or TS1500 ROM looks
 for RAM above 7FFFh (the user), so it reported 32768 with the option on, as it would
@@ -504,7 +504,8 @@ On the TS1500 with hdmi-11, RAM size 16K and the option on: `POKE 32768,170` the
 address, the listener's traces show the read of 8000h as 00 at 260 ns after RD and 55h
 at 395 ns. So the card is off the bus there and the byte is the TS1500's own, arriving
 some time after 260 ns (the Z80 takes it at about 480 ns). With the card driving, the
-first sample showed the card's byte and the second the AND.
+first sample showed the card's byte and the second something else (the TS1500's
+byte, as the memory test below shows; I first took it for the AND of the two).
 
 The upper 8K is a separate block: `POKE 49151,170` then `PRINT PEEK 49151` also gives
 170 (the user; no trace). With 16K set and the card driving, that address is the ROM
@@ -521,13 +522,50 @@ traces (366 of them the NMI routine's RET at 006Eh) went to the address read fro
 stack. So the machine runs with its stack in the TS1500's RAM and the card off the bus
 for it.
 
+### Memory test over 8000h..BFFFh, same day
+
+`firmware/memtest/MEMTEST.P` fills all 16,384 bytes with (address high byte XOR low
+byte), reads them back, and repeats with every bit flipped; it runs pass after pass in
+SLOW mode. On the TS1500 with hdmi-11, RAM size 16K and the option on, loaded from
+the card's SD after a power cycle: 0 bad bytes after a few passes (the user). Six
+listener traces taken while it ran caught 619 of its reads, at A00Dh..A28Eh, half of
+them in each round. Every one shows the test's byte at the second sample (395 ns), and
+in 571 the first sample (260 ns) is something else: the TS1500's RAM alone, as before.
+
+**The same test with the option off (16K): also 0 bad bytes, and not an AND.** I
+expected thousands of bad bytes, taking the bus for the AND of the card's ROM mirror
+and the TS1500's RAM. The user ran it: no bad bytes. 26 traces while it ran:
+
+- A000h..BFFFh, 2,497 reads: the test's byte at both samples, every time. The card
+  drives it. With 16K set, block 5 mirrors block 1, and the 8K RAM at 2000h is on
+  (the menu's `8` line, the user), so that is card RAM and the card's copy and the
+  TS1500's agree. The test was writing the card's 2000h..3FFFh as it went.
+- 8000h..9FFFh, 928 reads: the card drives its ROM byte (the ZXpand+ ROM) against the
+  TS1500's RAM. At 260 ns the bus mostly shows the ROM byte. At 395 ns it shows the
+  RAM's byte in 661 reads, ones and zeros alike (ROM 00h against C3h written reads
+  83h, ROM FBh against 3Ch reads 3Ch). In the other 267 only D6 (twice D5) is still
+  low where the ROM has 0 and the RAM 1. The Z80 samples about 85 ns later and the
+  test counts no bad byte, so D6 gets there too, by a margin not measured.
+
+So the TS1500's RAM overpowers the card on this bus; it is a fight the RAM wins late,
+not an AND. The failed config trace does not say otherwise: none of its 207 reads at
+8000h..8006h has a 1 where the ROM has 0, but the RAM held 00h or 01h in most of them,
+which fits either reading. That is also why 16K worked on a TS1500 before hdmi-11. The
+option still earns its place: with it on there is no fight, and the byte is on the bus
+without the card's ROM byte first.
+
+MEMTEST cannot tell the option on from off on this machine. The listener can: first
+sample equal to the last means the card is driving.
+
+Not yet run: the option off at 32K, which should pass with the card driving all of it.
+
 ### Next
 1. Tell upstream about `MAIN`.
 2. The older config fault still open: the HDMI picture one text row off in config. The
    warm restart came back cleanly once; try it a few more times.
 3. SNDTEST on the card (2026-12-11, dual AY): choices 1 and 2 are two different notes,
    so sound chip 1 works. Still to hear: choice 3, and the beeper in a Lambda mode.
-4. The TS1500 option (above): fill and read back all of 8000h..BFFFh (only the stack
-   under RAMTOP and one byte at 8000h have been read), load a program that uses RAM
-   above 8000h, and try the option off on hdmi-11. Later, have
-   the config ROM find the TS1500's RAM and set the option itself.
+4. The TS1500 option (above): measure when D6 settles at 8000h..9FFFh with the option
+   off, run MEMTEST with the option off at 32K, and load a program that uses RAM
+   above 8000h. Later, have the config ROM
+   find the TS1500's RAM and set the option itself.
