@@ -194,6 +194,17 @@ shows WRX hi-res (Dungeon of Ymir, once OpenSpand's own settings are right for i
   screen running with the K screen's counts and a level stack, and the menu shows on HDMI
   and takes keys. See
   `firmware/CONFIG-DEBUG-NOTES.md`.
+- **TS1500 RAM**: a TS1500 moves its own 16K of RAM up to 8000h..BFFFh when RAMCS is
+  held high, and the card holds it high. Both then answer reads there, and two outputs
+  on one bus read as the AND of the two. The config menu has a line for it: `O: 32-48K
+  RAM FROM CARD` (as upstream, for a ZX81 or TS1000) or `O: 32-48K RAM FROM TS1500`. Set
+  to TS1500, the card leaves reads of 8000h..BFFFh alone, whatever RAM size is set, and
+  only copies writes there for its own picture. So a TS1500 has at least 32K, though a
+  ZX81 ROM only finds the first 16K by itself (RAMTOP has to be POKEd for more). On a
+  TS1500 (2026-12-11) with the option on, bytes POKEd at 8000h and BFFFh read back
+  right, and with RAMTOP POKEd to 49152 the machine runs with its stack there; a
+  listening card shows the card off the bus for those reads. Not yet done: a test of
+  every byte, or a program loaded into that RAM.
 - **Video PIO**: GPIO base 16, with `.define Z80_CLK 40`. Pioasm stores that as 8 and
   `pio_add_program()` turns it into index 24 of the window. Don't write 24 in the source:
   the loader would turn it into GPIO24, which is A11. After editing the `.pio` file,

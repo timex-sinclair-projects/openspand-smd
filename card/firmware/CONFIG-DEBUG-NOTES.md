@@ -472,14 +472,62 @@ warm restart that used to hang with the red LED on came back by itself this time
 try only. The listener counted no fetch at 0000h for this reset, though one must have
 happened: its restart count can miss a reset.
 
+### A config option for the TS1500's own RAM, same day
+
+The firmware drove the bus on every memory read, with no way to leave a region alone.
+hdmi-11 adds `memDrive[8]`, the data pins to drive for each 8K block, and a saved
+setting `ts1500Ram` in the one spare byte of the persistent variables (so the saved
+layout is unchanged, and anything but 1 reads as off). With it on, `rom_ram_set` points
+blocks 4 and 5 at `zx81Mem` for every RAM size, so writes are still copied, and sets
+their drive mask to 0. Menu line `O:`.
+
+In the op-code path the mask is looked up with the op-code, before MREQ falls: from the
+MREQ sample to the output enable is still 7 instructions, as in hdmi-9. A memory read
+gains one table load.
+
+To check on the TS1500, with the listener: with RAM size 16K and the option on, a byte
+POKEd at 8000h should PEEK back unchanged (with the option off the card's ROM mirror
+is ANDed in: D3h at 8000h, so 170 reads as 130 and 85 as 81); reads of 8000h..BFFFh
+should be steady at the first sample.
+
+RAMTOP is no test, though I first asked for it: no ZX81, TS1000 or TS1500 ROM looks
+for RAM above 7FFFh (the user), so it reported 32768 with the option on, as it would
+with any RAM size. To use more, POKE the new RAMTOP (16388 and 16389) and NEW. That is
+a test in itself: the Z80's stack then sits just under RAMTOP, in the TS1500's RAM.
+
+Fetch sweep on hdmi-11 at the K cursor, option off (hdmi-9 in brackets): op-code fetch
+steady from 154 ns (135), display byte 154 (154), memory read 250 (250), keyboard read
+365 (365). The sweep steps in 19 ns.
+
+On the TS1500 with hdmi-11, RAM size 16K and the option on: `POKE 32768,170` then
+`PRINT PEEK 32768` gives 170 (the user), and with 85 POKEd and a BASIC loop PEEKing the
+address, the listener's traces show the read of 8000h as 00 at 260 ns after RD and 55h
+at 395 ns. So the card is off the bus there and the byte is the TS1500's own, arriving
+some time after 260 ns (the Z80 takes it at about 480 ns). With the card driving, the
+first sample showed the card's byte and the second the AND.
+
+The upper 8K is a separate block: `POKE 49151,170` then `PRINT PEEK 49151` also gives
+170 (the user; no trace). With 16K set and the card driving, that address is the ROM
+mirror's last byte, 00, and would read 0. Two addresses and two values in all; no
+memory test over the 16K, and the option-off case on hdmi-11 has only the K-screen
+counts and the fetch sweep.
+
+Then RAMTOP at 49152 (`POKE 16388,0`, `POKE 16389,192`, `NEW`): the K cursor comes back
+(the user) and the listener counts 193 INT / 62 NMI / 6144 as before. Three traces at
+the K cursor: about 1,080 memory reads each at BFF0h..BFFEh, the Z80's stack, and none
+anywhere else in 8000h..BFFFh. In most the first sample (260 ns) is whatever the bus
+held before and the second (395 ns) is the byte, as at 8000h. All 390 returns in the
+traces (366 of them the NMI routine's RET at 006Eh) went to the address read from the
+stack. So the machine runs with its stack in the TS1500's RAM and the card off the bus
+for it.
+
 ### Next
 1. Tell upstream about `MAIN`.
 2. The older config fault still open: the HDMI picture one text row off in config. The
    warm restart came back cleanly once; try it a few more times.
 3. SNDTEST on the card (2026-12-11, dual AY): choices 1 and 2 are two different notes,
    so sound chip 1 works. Still to hear: choice 3, and the beeper in a Lambda mode.
-4. To decide: on a TS1500 the card's RAM at 8000h..BFFFh and the TS1500's own 16K are
-   both on the bus, the same clash the Memotech 32K pack had. They hold the same bytes
-   only while every write comes from the Z80; anything the card puts there itself (a
-   load from SD, a ROM mapped there) reads back ANDed with the TS1500's copy. The card
-   may need a TS1500 setting that leaves 8000h..BFFFh to the TS1500.
+4. The TS1500 option (above): fill and read back all of 8000h..BFFFh (only the stack
+   under RAMTOP and one byte at 8000h have been read), load a program that uses RAM
+   above 8000h, and try the option off on hdmi-11. Later, have
+   the config ROM find the TS1500's RAM and set the option itself.
