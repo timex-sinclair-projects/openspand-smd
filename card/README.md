@@ -177,7 +177,23 @@ shows WRX hi-res (Dungeon of Ymir, once OpenSpand's own settings are right for i
 - **Bus**: pins as in `firmware/pins.h`. Data is still the low byte of the GPIO registers.
   The control lines, on GPIO32..39, are read from the high input register. The address is
   `((lo >> 8) & 0x000F) | ((rbit(lo) << 4) & 0xFFF0)` on one read of the low register:
-  A0..A3 sit on GPIO8..11 and A4..A15 on GPIO31..20, reversed. Timing is untested.
+  A0..A3 sit on GPIO8..11 and A4..A15 on GPIO31..20, reversed.
+- **Bus timing**: core 1 starts an op-code fetch when M1 falls, not when MREQ does. On a
+  TS1500 M1 falls about 155 ns before MREQ, and the ULA needs bit 6 of a display byte
+  about 275 ns after RD falls; a late byte makes the Z80 run a character as an op-code.
+  `m1_cycle()` looks the byte up early and only turns the data pins round when MREQ
+  falls. Core 1 has bus priority over the HDMI DMA and core 0. The timing was measured
+  with `firmware/bustest` (see `firmware/CONFIG-DEBUG-NOTES.md`). On a card in a TS1500
+  (2026-12-11) this did not cure config mode: that fault was not timing.
+- **Config ROM**: upstream's config ROM calls `DISPLAY_1` from its main loop in SLOW
+  mode, which pops four registers nobody pushed and returns into whatever lies above the
+  stack. Whether the menu appeared depended on what memory held; on a TS1500, whose own
+  RAM answers at 8000h, it restarted once a frame with a black screen. The patch makes
+  the main loop wait while SLOW mode runs (seven bytes). Found with a second card
+  listening on the bus. With the fix (2026-12-11) the same listener shows the config
+  screen running with the K screen's counts and a level stack, and the menu shows on HDMI
+  and takes keys. See
+  `firmware/CONFIG-DEBUG-NOTES.md`.
 - **Video PIO**: GPIO base 16, with `.define Z80_CLK 40`. Pioasm stores that as 8 and
   `pio_add_program()` turns it into index 24 of the window. Don't write 24 in the source:
   the loader would turn it into GPIO24, which is A11. After editing the `.pio` file,
@@ -309,8 +325,9 @@ takes that; a DVI-only monitor would show the picture and stay silent.
   else to send, HSTX spends a clock on each NOP, which stretched lines and lost the picture
   in bring-up.
 
-Tested: a ZON X-81 program (Zoust) on a TS1500 sounds right. Not yet tried: the Lambda
-beeper modes, a program that uses both PSGs, and long sound with SD loading at once.
+Tested: a ZON X-81 program (Zoust) on a TS1500 sounds right, and each sound chip plays
+its own note in `firmware/sndtest` (2026-12-11, dual AY mode). Not yet tried: the Lambda
+beeper modes, and long sound with SD loading at once.
 
 ## Regenerating
 
