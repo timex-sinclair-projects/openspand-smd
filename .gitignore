@@ -12,4 +12,5 @@ bus/hardware/fp-info-cache
 bus/hardware/fab/gerbers/
 .DS_Store
 card/firmware/bringup/build/
+card/firmware/bustest/build/
 upstream/
