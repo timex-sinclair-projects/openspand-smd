@@ -1,6 +1,6 @@
 diff -ruN a/HRT.h b/HRT.h
 --- a/HRT.h	2026-12-11 04:50:33
-+++ b/HRT.h	2026-12-11 09:27:46
++++ b/HRT.h	2026-12-11 10:16:47
 @@ -48,11 +48,10 @@
  extern uint8_t joyAndButtonStatus;
  extern const uint8_t i2cJoyOut;
@@ -16,7 +16,7 @@ diff -ruN a/HRT.h b/HRT.h
  #endif // _HRT_H_
 diff -ruN a/HRT_impl.h b/HRT_impl.h
 --- a/HRT_impl.h	2026-12-11 04:50:33
-+++ b/HRT_impl.h	2026-12-11 09:27:46
++++ b/HRT_impl.h	2026-12-11 10:16:47
 @@ -22,6 +22,11 @@
  #include "HRT.h"
  #include "pio_video_code.h"
@@ -56,7 +56,7 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
  __force_inline  void set_data_out(uint8_t data)
  {
      gpio_put_masked(0xFF, data);
-@@ -90,16 +109,59 @@
+@@ -90,16 +109,63 @@
      while (gpio_get(pin));
  }
  
@@ -77,10 +77,13 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
 +    // The address may still be settling this early, hence two readings that agree.
 +    uint32_t pins = gpio_get_all_lo();
 +    uint32_t again;
++    uint32_t drive;
 +    for (;;)
 +    {
 +        z80Addr = z80_addr_from(pins);
 +        z80OpCode = z80_opcode_at(z80Addr);
++        drive = memDrive[z80Addr >> 13];    // none where a TS1500's own RAM answers
++        __asm__ volatile ("" : "+r" (drive));   // look it up here, not after MREQ falls
 +        gpio_put_masked(0xFF, z80OpCode);
 +        again = gpio_get_all_lo();
 +        if (((again ^ pins) & Z80_ADDR_PINS) == 0)
@@ -110,7 +113,7 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
 +    }
      // The ULA changes this op-code to a NOP when appropriate.
 -    set_data_out(z80OpCode);
-+    gpio_set_dir_out_masked(0xFF);
++    gpio_set_dir_out_masked(drive);
 +    // The byte is on the bus. Should the address have moved after all, answer again.
 +    again = gpio_get_all_lo();
 +    if (__builtin_expect(((again ^ pins) & Z80_ADDR_PINS) != 0, 0))
@@ -118,11 +121,12 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
 +        z80Addr = z80_addr_from(again);
 +        z80OpCode = z80_opcode_at(z80Addr);
 +        gpio_put_masked(0xFF, z80OpCode);
++        gpio_set_dir_masked(0xFF, memDrive[z80Addr >> 13]);
 +    }
      // Should video data be serialised or not?
      // Needed for PIO video generation, ZX81 ULA does its own thing.
      if ((z80Addr > executeMax) && ((z80OpCode & 64) == 0) && (gpio_get(Z80_HALT) == 1))
-@@ -118,6 +180,7 @@
+@@ -118,6 +184,7 @@
              );
              pixel_data_push((z80OpCode & 128) ? z80Data : (z80Data ^ 255));
              set_data_out(z80Data);
@@ -130,7 +134,7 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
              wait_for_hi(Z80_MREQ);
              wait_for_hi(Z80_RFSH);
              set_data_in();
-@@ -127,6 +190,7 @@
+@@ -127,6 +194,7 @@
              z80Data = videoInverter ^ zx81MemRfshRead(z80Addr);
              pixel_data_push((z80OpCode & 128) ? z80Data : (z80Data ^ 255));
              set_data_out(z80Data);
@@ -138,7 +142,17 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
              wait_for_hi(Z80_MREQ);
              wait_for_hi(Z80_RFSH);
              set_data_in();
-@@ -481,6 +545,7 @@
+@@ -149,7 +217,8 @@
+ {   // memory read
+     uint16_t z80Addr = z80_addr_get();
+     uint8_t z80Data = zx81MemRead(z80Addr);
+-    set_data_out(z80Data);
++    gpio_put_masked(0xFF, z80Data);
++    gpio_set_dir_out_masked(memDrive[z80Addr >> 13]);   // none where a TS1500's own RAM answers
+     wait_for_hi(Z80_MREQ);
+     wait_for_hi(Z80_RD);
+     set_data_in();
+@@ -481,6 +550,7 @@
      {   // ANY IO-write ends VSYNC and restarts lineCounter
          vsync_off();
          line_counter_restart();
@@ -146,7 +160,7 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
      }
      switch (z80Addr & 0xFF) // 8-bit addr lo
      {
-@@ -703,13 +768,6 @@
+@@ -703,13 +773,6 @@
      }
      wait_for_hi(Z80_IORQ);
      wait_for_hi(Z80_WR);
@@ -162,7 +176,7 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
  #endif // _HRT_IMPL_H_
 diff -ruN a/OpenSpand_SW.ino b/OpenSpand_SW.ino
 --- a/OpenSpand_SW.ino	2026-12-11 04:50:33
-+++ b/OpenSpand_SW.ino	2026-12-11 09:27:46
++++ b/OpenSpand_SW.ino	2026-12-11 10:16:47
 @@ -29,7 +29,6 @@
      #include "src/ff_zxpand/diskio.h"
      #include "src/ff_zxpand/ff.h"
@@ -291,7 +305,7 @@ diff -ruN a/OpenSpand_SW.ino b/OpenSpand_SW.ino
          }
 diff -ruN a/audio.h b/audio.h
 --- a/audio.h	2026-12-11 04:50:33
-+++ b/audio.h	2026-12-11 09:27:46
++++ b/audio.h	2026-12-11 10:16:47
 @@ -40,6 +40,14 @@
  extern volatile uint32_t beepTs[BEEP_RING_SIZE];
  extern volatile uint8_t beepHead;
@@ -309,7 +323,7 @@ diff -ruN a/audio.h b/audio.h
  
 diff -ruN a/audio_impl.h b/audio_impl.h
 --- a/audio_impl.h	2026-12-11 04:50:33
-+++ b/audio_impl.h	2026-12-11 09:27:46
++++ b/audio_impl.h	2026-12-11 10:16:47
 @@ -20,11 +20,13 @@
  #define _AUDIO_IMPL_H_
  
@@ -474,9 +488,41 @@ diff -ruN a/audio_impl.h b/audio_impl.h
      // AY/YM mixer default settings
      psg0_ch0_position  = 127;
      psg1_ch0_position  = 127;
+diff -ruN a/config_impl.h b/config_impl.h
+--- a/config_impl.h	2026-12-11 04:50:33
++++ b/config_impl.h	2026-12-11 10:16:47
+@@ -245,6 +245,17 @@
+     }
+     printLine++;
+     //################################
++    // OpenSpand Card: who answers reads of 8000h..BFFFh
++    if (ts1500Ram == 1)
++    {
++        zx81_screen_print_at((char *)"O: 32-48K RAM FROM TS1500", 0, printLine);
++    }
++    else
++    {
++        zx81_screen_print_at((char *)"O: 32-48K RAM FROM CARD  ", 0, printLine);
++    }
++    printLine++;
++    //################################
+     if (audioMode == AUDIO_MODE_DUAL_AY)
+     {
+         zx81_screen_print_at((char *)"A: AUDIO MODE DUAL AY-3-8910    ", 0, printLine);
+@@ -693,6 +704,10 @@
+                         break;
+                     case 'B': // set limit for M1NOT-enabled code execution
+                         m1NotFix = (m1NotFix & 1) ^ 1;
++                        config_banner();
++                        break;
++                    case 'O': // OpenSpand Card: 8000h..BFFFh from the card, or from a TS1500's own RAM
++                        ts1500Ram = (ts1500Ram & 1) ^ 1;
+                         config_banner();
+                         break;
+                     case 'A': // toggle audio mode AY/YM
 diff -ruN a/dvi_impl.h b/dvi_impl.h
 --- a/dvi_impl.h	1969-12-31 19:00:00
-+++ b/dvi_impl.h	2026-12-11 09:27:46
++++ b/dvi_impl.h	2026-12-11 10:16:47
 @@ -0,0 +1,593 @@
 +/*
 +DVI out over HSTX for the OpenSpand Card v0.2, in place of upstream's composite video.
@@ -1073,7 +1119,7 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +#endif // _DVI_IMPL_H_
 diff -ruN a/globals.h b/globals.h
 --- a/globals.h	2026-12-11 04:50:33
-+++ b/globals.h	2026-12-11 09:27:46
++++ b/globals.h	2026-12-11 10:16:47
 @@ -19,6 +19,26 @@
  #ifndef _GLOBALS_H_
  #define _GLOBALS_H_
@@ -1101,10 +1147,79 @@ diff -ruN a/globals.h b/globals.h
  #define OPENSPAND_VERSION_STRING "0.51.4"
  // IO addresses
  #define OPENSPAND_LO        0x07
+@@ -108,7 +128,9 @@
+ #define m1NotFix            persistentVariables[19]
+ #define OpenSpandExtended   persistentVariables[20]
+ #define refreshFrom649Rom   persistentVariables[21]
+-#define pvNotUsed0          persistentVariables[22]
++// OpenSpand Card: 1 when the computer is a TS1500, whose own 16K of RAM answers at
++// 8000h..BFFFh once RAMCS is held high (the card holds it high always).
++#define ts1500Ram           persistentVariables[22]
+ #define pvCheckSum          persistentVariables[23]
+ 
+ void persistent_storage_clear(void);
+@@ -123,6 +145,7 @@
+ void zeddify(char*);
+ void init_filesystem(void);
+ void deZeddify2(char *, uint);
++extern uint32_t memDrive[];
+ uint8_t zx81MemRead(uint16_t);
+ void zx81MemWrite(uint16_t, uint8_t);
+ uint8_t zx81MemRfshRead(uint16_t);
 diff -ruN a/globals_impl.h b/globals_impl.h
 --- a/globals_impl.h	2026-12-11 04:50:33
-+++ b/globals_impl.h	2026-12-11 09:27:46
-@@ -1292,6 +1292,7 @@
++++ b/globals_impl.h	2026-12-11 10:16:47
+@@ -37,6 +37,9 @@
+ uint8_t * memRfshRead[8];
+ uint8_t * memWrite[8];
+ uint16_t memBlockMirrorMask[8];
++// OpenSpand Card: which data pins the card drives when the Z80 reads from each 8K block.
++// 0xFF everywhere, except the blocks a TS1500 answers itself.
++uint32_t memDrive[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+ uint16_t executeMax;
+ uint16_t charTop;
+ bool i2cPauseBackground;
+@@ -565,6 +568,28 @@
+             memBlockMirrorMask[7] = 8191;
+             break;
+     }
++
++    // OpenSpand Card: a TS1500 moves its own 16K of RAM to 8000h..BFFFh when RAMCS is
++    // high, and that RAM answers reads there. Two outputs on one bus read as the AND of
++    // both, so leave those reads to the TS1500 whatever RAM size is set. Writes are still
++    // copied into zx81Mem: the picture is drawn from that copy when the display file or
++    // a character set lies there.
++    if (ts1500Ram == 1)
++    {
++        for (int block = 4; block <= 5; block++)
++        {
++            memRead[block] = &zx81Mem[block << 13];
++            memWrite[block] = &zx81Mem[block << 13];
++            memRfshRead[block] = &zx81Mem[block << 13];
++            memBlockMirrorMask[block] = 8191;
++            memDrive[block] = 0;
++        }
++    }
++    else
++    {
++        memDrive[4] = 0xFF;
++        memDrive[5] = 0xFF;
++    }
+ }
+ 
+ void gfx_mode_set(uint8_t wantedMode)
+@@ -629,6 +654,10 @@
+     {   // default to the 649 ROM if invalid value
+         refreshFrom649Rom = 1;
+     }
++    if (ts1500Ram != 1)
++    {   // a card never set up reads 0xFF here
++        ts1500Ram = 0;
++    }
+     rom_ram_set(true, romUsed, ramLowSize, ramSize);
+     gfx_mode_set(gfxMode);
+     joy_mode_set(joyMode);
+@@ -1292,6 +1321,7 @@
      }
      else
      {
@@ -1112,7 +1227,7 @@ diff -ruN a/globals_impl.h b/globals_impl.h
          if (*p == '$')
          {
              uart_init(zxSerialUart, 38400);
-@@ -1302,6 +1303,7 @@
+@@ -1302,6 +1332,7 @@
              ret = 0x40;
              sb = 0;
          }
@@ -1122,7 +1237,7 @@ diff -ruN a/globals_impl.h b/globals_impl.h
      globalData[1] = length / 256;
 diff -ruN a/hdmi_packet.h b/hdmi_packet.h
 --- a/hdmi_packet.h	1969-12-31 19:00:00
-+++ b/hdmi_packet.h	2026-12-11 09:27:46
++++ b/hdmi_packet.h	2026-12-11 10:16:47
 @@ -0,0 +1,232 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// HDMI data island packets for HSTX raw words (lane 0 in bits 0-9, lane 1 in 10-19,
@@ -1358,7 +1473,7 @@ diff -ruN a/hdmi_packet.h b/hdmi_packet.h
 +}
 diff -ruN a/joy_impl.h b/joy_impl.h
 --- a/joy_impl.h	2026-12-11 04:50:33
-+++ b/joy_impl.h	2026-12-11 09:27:46
++++ b/joy_impl.h	2026-12-11 10:16:47
 @@ -19,6 +19,8 @@
  #ifndef _JOY_IMPL_H_
  #define _JOY_IMPL_H_
@@ -1439,7 +1554,7 @@ diff -ruN a/joy_impl.h b/joy_impl.h
      // Cheap (8 bytes) - keeps mergedKeyData fresh for core1's iorq_rd() without
 diff -ruN a/leds.h b/leds.h
 --- a/leds.h	2026-12-11 04:50:33
-+++ b/leds.h	2026-12-11 09:27:46
++++ b/leds.h	2026-12-11 10:16:47
 @@ -28,11 +28,15 @@
  #define LED_MODE_AUDIO_LINEAR 1
  #define LED_MODE_AUDIO_ALAW 2
@@ -1489,7 +1604,7 @@ diff -ruN a/leds.h b/leds.h
  static void __force_inline led_green_forced_on(void)
 diff -ruN a/leds_impl.h b/leds_impl.h
 --- a/leds_impl.h	2026-12-11 04:50:33
-+++ b/leds_impl.h	2026-12-11 09:27:46
++++ b/leds_impl.h	2026-12-11 10:16:47
 @@ -21,8 +21,8 @@
  
  #include "leds.h"
@@ -1535,7 +1650,7 @@ diff -ruN a/leds_impl.h b/leds_impl.h
      led_green_forced_off();
 diff -ruN a/pins.h b/pins.h
 --- a/pins.h	2026-12-11 04:50:33
-+++ b/pins.h	2026-12-11 09:27:46
++++ b/pins.h	2026-12-11 10:16:47
 @@ -17,13 +17,32 @@
  */
  
@@ -1659,7 +1774,7 @@ diff -ruN a/pins.h b/pins.h
  #endif // _PINS_H_
 diff -ruN a/pio_video_code.pio b/pio_video_code.pio
 --- a/pio_video_code.pio	2026-12-11 04:50:33
-+++ b/pio_video_code.pio	2026-12-11 09:27:46
++++ b/pio_video_code.pio	2026-12-11 10:16:47
 @@ -19,7 +19,9 @@
  
  
@@ -1741,7 +1856,7 @@ diff -ruN a/pio_video_code.pio b/pio_video_code.pio
  %}
 diff -ruN a/pio_video_code_impl.h b/pio_video_code_impl.h
 --- a/pio_video_code_impl.h	2026-12-11 04:50:33
-+++ b/pio_video_code_impl.h	2026-12-11 09:27:46
++++ b/pio_video_code_impl.h	2026-12-11 10:16:47
 @@ -26,6 +26,7 @@
  uint32_t raster_start;
  uint32_t generate_pixels_start;
@@ -1819,7 +1934,7 @@ diff -ruN a/pio_video_code_impl.h b/pio_video_code_impl.h
  void __force_inline line_counter_restart(void)
 diff -ruN a/pio_video_code_pio.h b/pio_video_code_pio.h
 --- a/pio_video_code_pio.h	2026-12-11 04:50:33
-+++ b/pio_video_code_pio.h	2026-12-11 09:27:46
++++ b/pio_video_code_pio.h	2026-12-11 10:16:47
 @@ -1,6 +1,6 @@
 -// -------------------------------------------------- //
 -// This file is autogenerated by pioasm; do not edit! //
@@ -2018,7 +2133,7 @@ diff -ruN a/pio_video_code_pio.h b/pio_video_code_pio.h
  
 diff -ruN a/reset.h b/reset.h
 --- a/reset.h	2026-12-11 04:50:33
-+++ b/reset.h	2026-12-11 09:27:46
++++ b/reset.h	2026-12-11 10:16:47
 @@ -24,5 +24,6 @@
  void reset_hard(void);
  void reset_factory(void);
@@ -2029,7 +2144,7 @@ diff -ruN a/reset.h b/reset.h
 \ No newline at end of file
 diff -ruN a/reset_impl.h b/reset_impl.h
 --- a/reset_impl.h	2026-12-11 04:50:33
-+++ b/reset_impl.h	2026-12-11 09:27:46
++++ b/reset_impl.h	2026-12-11 10:16:47
 @@ -78,4 +78,52 @@
      }
  }
@@ -2086,7 +2201,7 @@ diff -ruN a/reset_impl.h b/reset_impl.h
 \ No newline at end of file
 diff -ruN a/src/rom/zx81rom_config.asm b/src/rom/zx81rom_config.asm
 --- a/src/rom/zx81rom_config.asm	2026-12-11 04:50:33
-+++ b/src/rom/zx81rom_config.asm	2026-12-11 09:27:46
++++ b/src/rom/zx81rom_config.asm	2026-12-11 10:16:47
 @@ -42,8 +42,13 @@
  	call	SLOW_FAST		// skip forward - to DISPLAY-1.
  
@@ -2105,7 +2220,7 @@ diff -ruN a/src/rom/zx81rom_config.asm b/src/rom/zx81rom_config.asm
  //###filler
 diff -ruN a/src/rom/zx81rom_config.h b/src/rom/zx81rom_config.h
 --- a/src/rom/zx81rom_config.h	2026-12-11 04:50:33
-+++ b/src/rom/zx81rom_config.h	2026-12-11 09:27:46
++++ b/src/rom/zx81rom_config.h	2026-12-11 10:16:47
 @@ -8,7 +8,7 @@
    0x00, 0x80, 0x22, 0x04, 0x40, 0xfd, 0x21, 0x00, 0x40, 0xfd, 0x36, 0x3b,
    0x40, 0xfd, 0x36, 0x28, 0x37, 0x21, 0x00, 0x41, 0x22, 0x0c, 0x40, 0x06,
