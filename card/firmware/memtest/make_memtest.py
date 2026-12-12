@@ -105,6 +105,12 @@ def build(code):
     ]
     assert lines[0][4] == TOKENS['REM'] and PROG + 5 == FIRST
     assert NEWLINE not in code, 'a 76h in the REM would end the line early'
+    return p_file(lines)
+
+
+def p_file(lines):
+    """A .P image of a program in SLOW mode that runs from its second line once
+    loaded (the first is the REM holding the machine code)."""
     program = b''.join(lines)
     line20 = PROG + len(lines[0])
 
@@ -119,7 +125,7 @@ def build(code):
 
     sysvars = (
         bytes([0])               # 4009 VERSN
-        + w(20)                  # 400A E_PPC
+        + w(int.from_bytes(lines[1][:2], 'big'))  # 400A E_PPC
         + w(d_file)              # 400C D_FILE
         + w(d_file + 1)          # 400E DF_CC
         + w(vars_)               # 4010 VARS

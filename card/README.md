@@ -231,6 +231,14 @@ shows WRX hi-res (Dungeon of Ymir, once OpenSpand's own settings are right for i
   everything. The `$` serial file server is off, as it would wait until the watchdog
   reset the card.
 - **Sound**: goes out as HDMI audio (see Sound, below).
+- **TMS9918A** (from hdmi-14): the start of an emulation of John Oliger's TMS9918A
+  video board (`firmware/TMS9918-PLAN.md`). Core 1 answers port 3Fh (VRAM data) and
+  7Fh (control and status) with 16K of VRAM, the registers and a status register whose
+  frame flag the HDMI output sets about 60 times a second. There is no TMS picture yet,
+  and the VDP is always on. `firmware/vdptest` tests it from the Z80: on a ZX81
+  (2026-12-12), 0 bad bytes in 9 passes of all 16K and the frame flag at the right
+  rate, with a steady HDMI picture. That ZX81 turned out to be set for 50 Hz (MARGIN
+  55, 50.2 frames a second on a listening card).
 
 Upstream's 0.51.4 release was built with arduino-pico 6.3.2 for "Olimex Pico2XL" at -O3.
 Unpatched upstream built that way gives a UF2 the same size as the release (410,112
