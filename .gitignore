@@ -14,3 +14,4 @@ bus/hardware/fab/gerbers/
 card/firmware/bringup/build/
 card/firmware/bustest/build/
 upstream/
+card/firmware/chromatest/build/

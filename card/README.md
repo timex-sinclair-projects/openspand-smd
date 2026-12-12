@@ -210,6 +210,23 @@ shows WRX hi-res (Dungeon of Ymir, once OpenSpand's own settings are right for i
   TS1500 shows `AUTO (TS1500)`, and on AUTO the card is off the bus in both halves.
   Moved to a TS1000, the same card shows `AUTO (CARD)`. Not yet done: a program
   loaded into that RAM.
+- **Chroma 81 colour** (hdmi-14): the card can colour its HDMI picture the way
+  Paul Farrow's [Chroma 81](http://www.fruitcake.plus.com/Sinclair/ZX81/Chroma/ChromaInterface.htm)
+  interface does, so programs written for it, and existing games given its colour
+  tables, show in colour. The config menu line `K: CHROMA 81 COLOUR` turns it on; it
+  starts off. With it on, C000h..FFFFh is 16K of colour RAM, in place of the mirror of
+  4000h..7FFFh (or the top of 48K) that the RAM size puts there. Port 7FEFh takes the
+  mode and border colour, and reads back with bit 5 low. Character code mode colours
+  each pixel row of each character from a table at C000h; attribute file mode colours
+  each cell from C000h | D_FILE + n. Core 1 looks up the colours of each display byte
+  just after putting it on the bus and stores them in a second ring beside the pixel
+  ring; core 0 keeps them in a colour plane beside each frame buffer and the line
+  interrupt mixes ink and paper into RGB332 (15 colours, dull at 69%). The ZX81's own
+  video output stays black and white. The setting sits after the settings checksum, so
+  saved settings from earlier builds still load. The colour arithmetic is in
+  `chroma.h`, tested on the host; `firmware/chromatest` has the test and a ZX81 test
+  program, which looks right in ZEsarUX. Not yet run on a card, and not tried: WRX
+  hi-res with colour, and colour files for existing games loaded from the microSD.
 - **Video PIO**: GPIO base 16, with `.define Z80_CLK 40`. Pioasm stores that as 8 and
   `pio_add_program()` turns it into index 24 of the window. Don't write 24 in the source:
   the loader would turn it into GPIO24, which is A11. After editing the `.pio` file,
@@ -283,8 +300,9 @@ The DVI code is in `dvi_impl.h` ([issue 12](https://github.com/timex-sinclair-pr
   frame's first line with pixel bytes goes to row 24, which centres 192 lines: that
   first line comes 56 lines after VSYNC ends on a TS1000 but about 16 sooner on a
   TS1500. It only moves once three frames agree. A frame marker makes the drawn buffer
-  ready and clears the next one to the border colour. The sketch leaves about 86 KB of
-  RAM free.
+  ready and clears the next one to the border colour. Chroma 81 adds a colour plane
+  beside each buffer (28,800 bytes in all) and a 4,096-byte colour ring; with them the
+  build reports about 42 KB of RAM left for local variables, against 76 KB without.
 - **Output.** HSTX, fed by DMA with its TMDS encoder on, sends 640 x 480 at 60 Hz. A DMA
   interrupt at the start of every line (DMA_IRQ_1, on core 0, since core 1 is servicing
   the Z80 bus) fills the HDMI packets ahead (see Sound). On picture lines it also renders

@@ -56,7 +56,7 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
  __force_inline  void set_data_out(uint8_t data)
  {
      gpio_put_masked(0xFF, data);
-@@ -90,16 +109,63 @@
+@@ -90,34 +109,84 @@
      while (gpio_get(pin));
  }
  
@@ -126,23 +126,37 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
      // Should video data be serialised or not?
      // Needed for PIO video generation, ZX81 ULA does its own thing.
      if ((z80Addr > executeMax) && ((z80OpCode & 64) == 0) && (gpio_get(Z80_HALT) == 1))
-@@ -118,6 +184,7 @@
+     {   // Wait for the start of REFRESH cycle
++        const uint16_t m1Addr = z80Addr; // for Chroma 81's attribute file
+         wait_for_lo(Z80_RFSH);
+         wait_for_lo(Z80_MREQ);
+         z80Addr = z80_addr_get();
+         //busy_wait_at_least_cycles(50);
+         if (z80Addr <= charTop)
+         {   // Rom/ram refresh read, ZX-characters, pseudo hires & CHR$64/128.
++            const uint32_t row = line_counter_get();
+             z80Data = videoInverter ^ zx81MemRfshRead(
+-                line_counter_get() | // b0-2
++                row | // b0-2
+                 ((z80OpCode & 0b00111111) << 3) | // b3-8
+                 (((z80OpCode & 128) << 2) & ((z80Addr & 256) << 1)) | // b9
+                 (z80Addr & (65535 - 511)) // z80Addr limited by if-statement
              );
              pixel_data_push((z80OpCode & 128) ? z80Data : (z80Data ^ 255));
              set_data_out(z80Data);
-+            dvi_capture((z80OpCode & 128) ? z80Data : (z80Data ^ 255));
++            dvi_capture((z80OpCode & 128) ? z80Data : (z80Data ^ 255), m1Addr, z80OpCode, row);
              wait_for_hi(Z80_MREQ);
              wait_for_hi(Z80_RFSH);
              set_data_in();
-@@ -127,6 +194,7 @@
+@@ -127,6 +196,7 @@
              z80Data = videoInverter ^ zx81MemRfshRead(z80Addr);
              pixel_data_push((z80OpCode & 128) ? z80Data : (z80Data ^ 255));
              set_data_out(z80Data);
-+            dvi_capture((z80OpCode & 128) ? z80Data : (z80Data ^ 255));
++            dvi_capture((z80OpCode & 128) ? z80Data : (z80Data ^ 255), m1Addr, z80OpCode, line_counter_get());
              wait_for_hi(Z80_MREQ);
              wait_for_hi(Z80_RFSH);
              set_data_in();
-@@ -149,7 +217,8 @@
+@@ -149,7 +219,8 @@
  {   // memory read
      uint16_t z80Addr = z80_addr_get();
      uint8_t z80Data = zx81MemRead(z80Addr);
@@ -152,7 +166,23 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
      wait_for_hi(Z80_MREQ);
      wait_for_hi(Z80_RD);
      set_data_in();
-@@ -481,6 +550,7 @@
+@@ -461,6 +532,15 @@
+                 beepHead++;
+                 z80Data = 0xFF;
+                 break;
++            case (0xEF): // OpenSpand Card: Chroma 81, port 7FEFh. Bit 5 low: colour is there.
++                if ((z80Addr != CHROMA_PORT) || (chromaSetting != CHROMA_ON))
++                {   // as Chroma does with colour switched off: leave the bus alone
++                    wait_for_hi(Z80_IORQ);
++                    wait_for_hi(Z80_RD);
++                    return;
++                }
++                z80Data = CHROMA_PORT_READ;
++                break;
+             default:
+                 wait_for_hi(Z80_IORQ);
+                 wait_for_hi(Z80_RD);
+@@ -481,6 +561,7 @@
      {   // ANY IO-write ends VSYNC and restarts lineCounter
          vsync_off();
          line_counter_restart();
@@ -160,7 +190,18 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
      }
      switch (z80Addr & 0xFF) // 8-bit addr lo
      {
-@@ -703,13 +773,6 @@
+@@ -698,18 +779,17 @@
+         case (0xFE): // enable NMI generator
+             NMI_generator = 1;
+             break;
++        case (0xEF): // OpenSpand Card: Chroma 81 colour mode and border, port 7FEFh only
++            if ((z80Addr == CHROMA_PORT) && (chromaSetting == CHROMA_ON))
++            {
++                chromaPort = z80Data & CHROMA_PORT_BITS;
++            }
++            break;
+         default:
+             break;
      }
      wait_for_hi(Z80_IORQ);
      wait_for_hi(Z80_WR);
@@ -493,6 +534,76 @@ diff -ruN a/audio_impl.h b/audio_impl.h
      // AY/YM mixer default settings
      psg0_ch0_position  = 127;
      psg1_ch0_position  = 127;
+diff -ruN a/chroma.h b/chroma.h
+--- a/chroma.h	1969-12-31 19:00:00
++++ b/chroma.h	2026-12-12 16:51:45
+@@ -0,0 +1,66 @@
++/*
++OpenSpand Card: Chroma 81 colour, as Paul Farrow's interface for the ZX81 gives it
++(Chroma 81 technical description, v1.14). The card shows it on HDMI only.
++
++Port 7FEFh, written: bits 0-3 the border colour, bit 4 the mode (0 character code,
++1 attribute file), bit 5 colour on; bits 6 and 7 are reserved. Read: bit 5 low when
++colour is there. Colour data lives in 16K of RAM at C000h..FFFFh.
++
++A colour byte has the ink in bits 0-3 and the paper in bits 4-7, each G R B (bits 2, 1,
++0) and then bright (bit 3). Ink is where the ULA shows a pixel dark, paper where it
++shows it light.
++
++This file is plain C with no Pico headers, so that firmware/chromatest/test can test it
++on the host. The copy there must match the one in card-pins.patch.
++
++This file is part of OpenSpand (GPL-3.0-or-later).
++*/
++#ifndef _CHROMA_H_
++#define _CHROMA_H_
++
++#include <stdint.h>
++
++#define CHROMA_PORT         0x7FEF
++#define CHROMA_PORT_ON      0x20
++#define CHROMA_PORT_ATTR    0x10
++#define CHROMA_PORT_BITS    0x3F    // the bits a write keeps
++#define CHROMA_PORT_READ    0xDF    // what a read gives with colour there
++#define CHROMA_RAM          0xC000  // its 16K, at the same place in zx81Mem
++
++// Where a display byte's colours are. m1Addr is where the ZX81 ran the byte, in the
++// display file's copy above 32K, and code is the character it held.
++// Attribute mode: at C000h | DFILE + n, the same shape as the display file. Since the
++// display file is in 4000h..7FFFh and the ZX81 runs it 8000h higher, that is m1Addr |
++// C000h.
++// Character code mode: a table at C000h gives 8 bytes, one per pixel row, to each of
++// the 64 characters and then to each of their 64 inverse forms (codes 128..191).
++static inline __attribute__((always_inline))
++uint16_t chroma_attr_addr(uint8_t port, uint16_t m1Addr, uint8_t code, uint32_t row)
++{
++    if (port & CHROMA_PORT_ATTR)
++        return (uint16_t)(m1Addr | CHROMA_RAM);
++    return (uint16_t)(CHROMA_RAM + ((((code & 0x80) >> 1) | (code & 0x3F)) << 3) + (row & 7));
++}
++
++// Colour c as RGB332 (red in bits 7-5, green 4-2, blue 1-0). Bright is full level and
++// dull 69%: 5 of 7 for red and green, 2 of 3 for blue. Bright black is black.
++static inline uint8_t chroma_rgb332(unsigned c)
++{
++    unsigned rg = (c & 8) ? 7 : 5, b = (c & 8) ? 3 : 2;
++    return (uint8_t)(((c & 2) ? rg << 5 : 0) | ((c & 4) ? rg << 2 : 0) | ((c & 1) ? b : 0));
++}
++
++// Four RGB332 pixels from a mask (FFh where a pixel is paper, 00h where it is ink).
++static inline __attribute__((always_inline))
++uint32_t chroma_mix(uint32_t mask, uint32_t ink, uint32_t paper)
++{
++    return (mask & paper) | (~mask & ink);
++}
++
++// The colour byte of a cell whose ink and paper are both the border colour.
++static inline uint8_t chroma_border(uint8_t port)
++{
++    return (uint8_t)((port & 0x0F) * 0x11);
++}
++
++#endif // _CHROMA_H_
 diff -ruN a/config_impl.h b/config_impl.h
 --- a/config_impl.h	2026-12-11 04:50:33
 +++ b/config_impl.h	2026-12-11 14:35:28
@@ -526,7 +637,25 @@ diff -ruN a/config_impl.h b/config_impl.h
      if (audioMode == AUDIO_MODE_DUAL_AY)
      {
          zx81_screen_print_at((char *)"A: AUDIO MODE DUAL AY-3-8910    ", 0, printLine);
-@@ -693,6 +716,21 @@
+@@ -307,6 +330,17 @@
+     }
+     printLine++;
+     //################################
++    // OpenSpand Card: Chroma 81 colour, on HDMI only
++    if (chromaSetting == CHROMA_ON)
++    {
++        zx81_screen_print_at((char *)"K: CHROMA 81 COLOUR ON ", 0, printLine);
++    }
++    else
++    {
++        zx81_screen_print_at((char *)"K: CHROMA 81 COLOUR OFF", 0, printLine);
++    }
++    printLine++;
++    //################################
+     if (joyMode == 0)
+     {
+         zx81_screen_print_at((char *)"J: JOYSTICK CURSOR + 0     ", 0, printLine);
+@@ -693,6 +727,25 @@
                          break;
                      case 'B': // set limit for M1NOT-enabled code execution
                          m1NotFix = (m1NotFix & 1) ^ 1;
@@ -545,13 +674,17 @@ diff -ruN a/config_impl.h b/config_impl.h
 +                        {
 +                            ts1500Ram = TS1500_RAM_AUTO;
 +                        }
++                        config_banner();
++                        break;
++                    case 'K': // OpenSpand Card: Chroma 81 colour on or off
++                        chromaSetting = (chromaSetting == CHROMA_ON) ? 0 : CHROMA_ON;
                          config_banner();
                          break;
                      case 'A': // toggle audio mode AY/YM
 diff -ruN a/dvi_impl.h b/dvi_impl.h
 --- a/dvi_impl.h	1969-12-31 19:00:00
 +++ b/dvi_impl.h	2026-12-11 14:35:28
-@@ -0,0 +1,593 @@
+@@ -0,0 +1,633 @@
 +/*
 +DVI out over HSTX for the OpenSpand Card v0.2, in place of upstream's composite video.
 +
@@ -640,14 +773,21 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +#define DVI_FRAME_BYTES_MIN 256
 +
 +volatile uint32_t dviRing[DVI_RING_SIZE];
++// Chroma 81: each entry's colours, ink in bits 0-3 and paper in bits 4-7 (Chroma's own
++// format: G R B, then bright). Only written while colour is on.
++volatile uint8_t dviAttrRing[DVI_RING_SIZE];
 +volatile uint32_t dviRingHead; // only core 1 writes this
 +
-+// Core 1, right after the byte is on the bus: a handful of instructions.
-+static __force_inline void dvi_capture(uint8_t pixels)
++// Core 1, right after the byte is on the bus: a handful of instructions, a few more
++// with Chroma 81 colour on. m1Addr, code and row say where its colours are (chroma.h).
++static __force_inline void dvi_capture(uint8_t pixels, uint16_t m1Addr, uint8_t code, uint32_t row)
 +{
 +    uint32_t t = tstate_counter_get();
 +    uint32_t y = line_counter_get_full();
 +    uint32_t h = dviRingHead;
++    uint8_t port = chromaPort;
++    if (port & CHROMA_PORT_ON)
++        dviAttrRing[h & (DVI_RING_SIZE - 1)] = zx81Mem[chroma_attr_addr(port, m1Addr, code, row)];
 +    dviRing[h & (DVI_RING_SIZE - 1)] = pixels | (t & 0x1FF) << 8 | (y & 0x1FF) << 17;
 +    dviRingHead = h + 1;
 +}
@@ -667,6 +807,11 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +    DVI_FB_COUNT = 3, DVI_LINE_BUFS = 4,
 +};
 +static uint8_t dviFb[DVI_FB_COUNT][DVI_FB_H][DVI_FB_STRIDE];
++// Chroma 81: the colours of each 8 pixels (ink bits 0-3, paper 4-7), and the port value
++// a buffer was started with. Its colours only count when bit 5 (colour on) is set.
++// A 0 bit in dviFb is ink, a pixel the ULA shows dark; a 1 is paper.
++static uint8_t dviAttr[DVI_FB_COUNT][DVI_FB_H][DVI_FB_STRIDE];
++static uint8_t dviFbPort[DVI_FB_COUNT];
 +// The line interrupt changes dviShow and dviReady under dvi_drain(), which runs at a
 +// lower priority: volatile, so that dvi_drain() can't work from copies it read earlier.
 +static volatile uint8_t dviShow = 0, dviDraw = 1, dviReady = 0xFF; // 0xFF: no new frame yet
@@ -676,6 +821,12 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +static void __not_in_flash_func(dvi_fb_clear)(uint8_t fb)
 +{
 +    memset(dviFb[fb], borderInverter, sizeof dviFb[fb]);
++    // The buffer is drawn with the colour mode of the moment it is started. With colour
++    // on, everything outside the picture is the border: ink and paper both its colour.
++    uint8_t port = chromaPort;
++    dviFbPort[fb] = port;
++    if (port & CHROMA_PORT_ON)
++        memset(dviAttr[fb], chroma_border(port), sizeof dviAttr[fb]);
 +}
 +
 +// The T-state count is read on core 1 a little after the byte goes out, and that delay
@@ -692,7 +843,7 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +static int dviSlotNew = -1, dviSlotVotes;
 +
 +// Bit 7 of a byte is its leftmost pixel, as in the ZX81; 1 is white.
-+static __force_inline void dvi_fb_put(uint32_t v)
++static __force_inline void dvi_fb_put(uint32_t v, uint8_t attr)
 +{
 +    int line = (int)(v >> 17 & 0x1FF);
 +    if (line != dviLastLine) {
@@ -718,6 +869,9 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +        row[at] = (uint8_t)((row[at] & ~(mask >> 8)) | bits >> 8);
 +    if (shift && at + 1 < DVI_FB_STRIDE)
 +        row[at + 1] = (uint8_t)((row[at + 1] & ~mask) | (bits & 0xFF));
++    // Columns are whole characters (x is 8 * dviColumn), so a byte has one colour cell.
++    if ((dviFbPort[dviDraw] & CHROMA_PORT_ON) && at >= 0)
++        dviAttr[dviDraw][y][at] = attr;
 +}
 +
 +static void __not_in_flash_func(dvi_drain)(unsigned budget)
@@ -726,6 +880,7 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +    __dmb();
 +    while (dviRingTail != head && budget--) {
 +        uint32_t v = dviRing[dviRingTail & (DVI_RING_SIZE - 1)];
++        uint8_t attr = dviAttrRing[dviRingTail & (DVI_RING_SIZE - 1)];
 +        dviRingTail++;
 +        if (v & DVI_FRAME_MARK) {
 +            dviLastLine = -1;
@@ -787,7 +942,7 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +            dvi_fb_clear(next);
 +        } else {
 +            dviFrameBytes++;
-+            dvi_fb_put(v);
++            dvi_fb_put(v, attr);
 +        }
 +    }
 +}
@@ -933,6 +1088,8 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +static const dvi_block_t *dviListStart = dviBlocks;
 +static uint32_t dviLineBuf[DVI_LINE_BUFS][H_ACTIVE / 4];
 +static uint32_t dviExpand[256][4]; // one frame byte -> 16 doubled RGB332 pixels
++// Chroma 81's 16 colours as four RGB332 pixels (chroma_rgb332()).
++static uint32_t dviPalette[16];
 +static uint dviControl, dviData;
 +
 +// In FAST mode, and while it loads or saves, the ZX81 makes no picture and a TV shows
@@ -947,7 +1104,21 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +static void __not_in_flash_func(dvi_render)(unsigned fbY)
 +{
 +    uint32_t *out = dviLineBuf[fbY % DVI_LINE_BUFS];
-+    const uint8_t *in = dviMissed >= DVI_MISSED_TO_BLANK ? dviBlackRow : dviFb[dviShow][fbY];
++    bool blank = dviMissed >= DVI_MISSED_TO_BLANK;
++    const uint8_t *in = blank ? dviBlackRow : dviFb[dviShow][fbY];
++    if (!blank && (dviFbPort[dviShow] & CHROMA_PORT_ON)) {
++        // dviExpand gives white (all ones) for paper and black for ink: a mask.
++        const uint8_t *attr = dviAttr[dviShow][fbY];
++        for (unsigned i = 0; i < DVI_FB_STRIDE; i++, out += 4) {
++            const uint32_t *e = dviExpand[in[i]];
++            uint32_t ink = dviPalette[attr[i] & 0x0F], paper = dviPalette[attr[i] >> 4];
++            out[0] = chroma_mix(e[0], ink, paper);
++            out[1] = chroma_mix(e[1], ink, paper);
++            out[2] = chroma_mix(e[2], ink, paper);
++            out[3] = chroma_mix(e[3], ink, paper);
++        }
++        return;
++    }
 +    for (unsigned i = 0; i < DVI_FB_STRIDE; i++, out += 4) {
 +        const uint32_t *e = dviExpand[in[i]];
 +        out[0] = e[0]; out[1] = e[1]; out[2] = e[2]; out[3] = e[3];
@@ -1132,6 +1303,8 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +        for (unsigned i = 0; i < 8; i++)
 +            out[2 * i] = out[2 * i + 1] = (b & (0x80 >> i)) ? 0xFF : 0x00;
 +    }
++    for (unsigned c = 0; c < 16; c++)
++        dviPalette[c] = chroma_rgb332(c) * 0x01010101u;
 +    for (uint8_t i = 0; i < DVI_FB_COUNT; i++)
 +        dvi_fb_clear(i);
 +    dvi_new_frame();
@@ -1175,7 +1348,7 @@ diff -ruN a/globals.h b/globals.h
  #define OPENSPAND_VERSION_STRING "0.51.4"
  // IO addresses
  #define OPENSPAND_LO        0x07
-@@ -108,7 +128,13 @@
+@@ -108,8 +128,20 @@
  #define m1NotFix            persistentVariables[19]
  #define OpenSpandExtended   persistentVariables[20]
  #define refreshFrom649Rom   persistentVariables[21]
@@ -1188,21 +1361,32 @@ diff -ruN a/globals.h b/globals.h
 +#define TS1500_RAM_OWN      1
 +#define TS1500_RAM_AUTO     2
  #define pvCheckSum          persistentVariables[23]
++#define PV_CHECKED          23  // bytes before pvCheckSum, the ones it covers
++// OpenSpand Card: Chroma 81 colour, 1 for on. It sits after pvCheckSum, outside the
++// checksum, so that settings saved before it existed still load; any other value,
++// 0xFF from an EEPROM never written there included, means off.
++#define chromaSetting       persistentVariables[24]
++#define CHROMA_ON           1
  
  void persistent_storage_clear(void);
-@@ -123,6 +149,8 @@
+ void persistent_storage_save(void);
+@@ -123,6 +155,12 @@
  void zeddify(char*);
  void init_filesystem(void);
  void deZeddify2(char *, uint);
 +extern uint32_t memDrive[];
 +extern uint8_t ts1500Found;
++// OpenSpand Card: Chroma 81 (chroma.h). The last byte the Z80 wrote to port 7FEFh, 0
++// after a reset, and 0 for as long as chromaSetting is off.
++#include "chroma.h"
++extern volatile uint8_t chromaPort;
  uint8_t zx81MemRead(uint16_t);
  void zx81MemWrite(uint16_t, uint8_t);
  uint8_t zx81MemRfshRead(uint16_t);
 diff -ruN a/globals_impl.h b/globals_impl.h
 --- a/globals_impl.h	2026-12-11 04:50:33
 +++ b/globals_impl.h	2026-12-11 14:35:28
-@@ -37,6 +37,12 @@
+@@ -37,10 +37,17 @@
  uint8_t * memRfshRead[8];
  uint8_t * memWrite[8];
  uint16_t memBlockMirrorMask[8];
@@ -1215,7 +1399,31 @@ diff -ruN a/globals_impl.h b/globals_impl.h
  uint16_t executeMax;
  uint16_t charTop;
  bool i2cPauseBackground;
-@@ -565,6 +571,36 @@
+-uint8_t persistentVariables[24];
++uint8_t persistentVariables[25];
++volatile uint8_t chromaPort = 0;
+ uint8_t eepromZxpand[256];
+ pico_fatfs_spi_config_t openspand_fatfs_spi_config = {
+     spi1,
+@@ -150,7 +157,7 @@
+ 
+     // update pvCheckSum before write
+     pvCheckSum = 0;
+-    for (int i = 0; i < (sizeof(persistentVariables) - 1); i++)
++    for (int i = 0; i < PV_CHECKED; i++)
+     {
+         pvCheckSum += persistentVariables[i];
+     }
+@@ -187,7 +194,7 @@
+     i2cPauseBackground = false;
+ 
+     uint8_t testCheckSum = 0;
+-    for (int i = 0; i < (sizeof(persistentVariables) - 1); i++)
++    for (int i = 0; i < PV_CHECKED; i++)
+     {
+         testCheckSum += persistentVariables[i];
+     }
+@@ -565,6 +572,55 @@
              memBlockMirrorMask[7] = 8191;
              break;
      }
@@ -1249,10 +1457,29 @@ diff -ruN a/globals_impl.h b/globals_impl.h
 +            memDrive[block] = 0xFF;
 +        }
 +    }
++
++    // OpenSpand Card: Chroma 81 has 16K of its own at C000h..FFFFh, for the colour table
++    // (mode 0) and the attribute file (mode 1). It takes the place of whatever the RAM
++    // size put there: a mirror of 4000h..7FFFh, or the top of 48K. The display file's
++    // op-code fetches up there still come from 0000h..7FFFh (z80_opcode_at()).
++    if (chromaSetting == CHROMA_ON)
++    {
++        for (int block = 6; block <= 7; block++)
++        {
++            memRead[block] = &zx81Mem[block << 13];
++            memWrite[block] = &zx81Mem[block << 13];
++            memRfshRead[block] = &zx81Mem[block << 13];
++            memBlockMirrorMask[block] = 8191;
++        }
++    }
++    else
++    {
++        chromaPort = 0;
++    }
  }
  
  void gfx_mode_set(uint8_t wantedMode)
-@@ -629,6 +665,10 @@
+@@ -629,6 +685,10 @@
      {   // default to the 649 ROM if invalid value
          refreshFrom649Rom = 1;
      }
@@ -1263,7 +1490,7 @@ diff -ruN a/globals_impl.h b/globals_impl.h
      rom_ram_set(true, romUsed, ramLowSize, ramSize);
      gfx_mode_set(gfxMode);
      joy_mode_set(joyMode);
-@@ -1292,6 +1332,7 @@
+@@ -1292,6 +1352,7 @@
      }
      else
      {
@@ -1271,7 +1498,7 @@ diff -ruN a/globals_impl.h b/globals_impl.h
          if (*p == '$')
          {
              uart_init(zxSerialUart, 38400);
-@@ -1302,6 +1343,7 @@
+@@ -1302,6 +1363,7 @@
              ret = 0x40;
              sb = 0;
          }
@@ -2198,7 +2425,15 @@ diff -ruN a/reset_impl.h b/reset_impl.h
  
  void reset_force_low_and_wait(void)
  {
-@@ -76,6 +77,108 @@
+@@ -43,6 +44,7 @@
+ 
+     NMI_generator = 0;
+     vsync_off();
++    chromaPort = 0; // Chroma 81: colour off, until a program turns it on
+     persistent_storage_init();
+ 
+     memset((void * )globalData, 0, 512);
+@@ -76,6 +78,108 @@
          }
          while (rstZ80Debounced != 1);
      }
