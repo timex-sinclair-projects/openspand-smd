@@ -52,8 +52,13 @@ The count is right: that ZX81 is set for 50 Hz. A listening card counted 1544 of
 frames in 30.8 s (50.2 Hz) with 110 NMIs a frame, and its ROM reads MARGIN as 37h (55).
 120 frames at 50.2 Hz hold 143.5 of the card's 60 Hz flags. (hdmi-15 added a guard so
 that the flag is counted at most once per HDMI frame, in case the line interrupt works
-out the same line twice; it changed nothing, and stays.) The flag-rate test came
-after; not yet run.
+out the same line twice; it changed nothing, and stays.) The flag-rate test then
+showed 60.6 a second: that ZX81's clock runs about 1% slow (3.22 MHz, not 3.25), as
+its frame rate also says (50.2 Hz against 50.65 for 310 lines of 207 T-states). Every
+ZX81 and TS1000 is clocked by a ceramic resonator, not a crystal, so expect a reading
+a little off 60 on any of them; the card's 60 Hz comes from its own crystal. The
+listening card saw the ZX81 picture stop for about half a second each pass, while the
+rate test runs in FAST mode, and run at 50 Hz the rest of the time.
 
 ## On the desktop
 
