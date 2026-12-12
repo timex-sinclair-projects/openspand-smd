@@ -44,7 +44,7 @@ When config breaks, the Z80 ends frames early (only a few rows), but sysvars and
 - Core 1 still has SIO_IRQ_BELL enabled, from arduino-pico's FIFO doorbell (needed for idleOtherCore).
 - The doorbell OpenSpand claims for core 0: on RP2350 all doorbells share one IRQ per core.
 - Whether the card's pin mapping (rbit address trick, control lines on GPIO32–39) is slower than upstream's.
-- Vertical placement on HDMI: entering config shifts the picture down one text row, which pushes the clock row (row 23) off screen.
+- Vertical placement on HDMI: entering config shifts the picture down one text row, which pushes the clock row (row 23) off screen. Gone since the picture became steady (the user, 2026-12-11): closed.
 
 ## Images (`card/firmware/bringup/build/port/`, not committed)
 - hdmi-6-overlay, overlay2, overlay3, overlay4: debug overlays.
@@ -559,13 +559,84 @@ sample equal to the last means the card is driving.
 
 Not yet run: the option off at 32K, which should pass with the card driving all of it.
 
+### The card finds a TS1500 by itself: hdmi-12, then hdmi-13
+
+The `O` setting was manual and a wrong one is silent, so the card now finds out at
+power-on. It cannot start a bus cycle, but it serves the ROM, so for a moment it
+serves a probe instead (`firmware/ts1500probe/probe.asm`, 57 bytes of Z80 code): with
+the card silent at 8000h..BFFFh, write 55h and AAh to one byte in each 8K block and
+read them back, put the old byte back, and leave the answer at 4000h and A5h at 4001h,
+which are the card's RAM. `ts1500_detect()` runs it from `setup()` between two resets
+of the Z80 and keeps the answer in `ts1500Found` (bit 0: 8000h..9FFFh, bit 1:
+A000h..BFFFh). No answer in 100 ms counts as no RAM. It adds about 0.1 s to power-on,
+the RESET debounce.
+
+The saved byte now means 0 CARD, 1 TS1500, anything else AUTO, so a card never set up
+is on AUTO; card 2 has 0 saved from the control run and needs `O` pressed. The menu
+shows `AUTO (TS1500)`, `AUTO (CARD)` or `AUTO (PART)`. The setting and the answer are
+applied per block at the end of `rom_ram_set`.
+
+Checked before flashing: the probe in a Z80 model (`test_probe.py`): RAM in both
+blocks, in one, in neither, a bus that always reads 00h, FFh, 55h, AAh or 7Eh, and an
+NMI before the probe's first OUT. The bus loop's 3,903 instructions are the same as
+hdmi-11's, so fetch timing is unchanged.
+
+To check on the machines: a TS1500 should show `AUTO (TS1500)` and MEMTEST's reads
+should have the card off the bus; a TS1000 should show `AUTO (CARD)` and still have
+its RAM at 32K when `M` is 32K.
+
+**hdmi-12 on the TS1500: wrong answer, my bug.** The menu showed `AUTO (PART)`.
+The probe's bytes were a `const` array, which the linker put in flash (10026FDCh).
+Core 1 reads it while answering the Z80, and a first read from flash misses the XIP
+cache (8-byte lines) and takes too long: the Z80 got the byte of the cycle before. A
+capture of the probe shows it: wrong bytes at 0004h, 000Ch, 0018h, 001Ch, 0024h, 002Dh
+and 0034h, each the first touch of a cache line (the array starts 4 bytes into one), so
+the Z80 ran other code than the probe (it never loaded HL for the first test). Upstream
+copies its ROMs to RAM for this reason. hdmi-13 keeps the probe in RAM (200059B8h); the
+bus loop is still instruction for instruction hdmi-11's.
+
+In that same capture the Z80 was reset again part way through and ran the probe a
+second time, now from a warm cache, with every byte right: 8000h read back 55h then
+AAh, A000h the same, each 00h at the first sample and the byte at the second (the
+TS1500's RAM alone), then `SET 0,C`, `SET 1,C` and the two writes to 4000h. So the
+probe itself does on the real machine what it did in the model.
+
+Catching the probe took three tries. A capture set off by the first fetch at 0000h
+fires early whenever the Z80 runs before the card is ready: at power-on, and after RUN
+(the Z80 walks an undriven bus, all 00h, round to 0000h; NMIs do not stop it). Holding
+the card's RESET while switching on keeps the Z80 stopped until the card waits in
+`ts1500_detect()`, and the first fetch after letting go is the probe.
+
+Also seen: on USB power alone, with the TS1500 off, the card goes back to BOOTSEL
+about 2 s after starting. The only way there is the CONFIG-held check at start-up, so
+CONFIG reads as pressed then. Not looked into; the card runs normally on the TS1500's
+power.
+
+**hdmi-13 on the TS1500: `AUTO (TS1500)`.** Power-on with RESET held, then the menu's
+`O` line pressed round to AUTO reads `AUTO (TS1500)` (the user). With AUTO in effect
+and MEMTEST running (RAM size 16K), six traces caught 618 of its reads at
+8000h..9FFFh and 619 at A000h..BFFFh: all the test's byte at the second sample, and the
+first sample different in 573 and 567 of them. That is the card off the bus in both
+halves; with `FROM CARD` the upper half was the same at both samples every time.
+
+There is no byte-for-byte capture of hdmi-13's probe. The capture shows it in its end
+loop for the whole buffer (11,264 turns), then eleven fetches at 0000h a cycle or two
+apart (the slow RESET edge) and the ROM. The listener's software missed the probe's
+first fetch after the power-up, fired on the second reset instead, and by then the
+probe had scrolled out of the 24,576-cycle buffer.
+
+**hdmi-13 on the TS1000: `AUTO (CARD)`** (the user, 2026-12-12). The same card moved
+to the TS1000, `O` pressed round to AUTO. So the probe says no where there is no RAM
+at 32-48K and yes where there is, on the two machines in hand. No bus capture was
+taken on the TS1000.
+
 ### Next
 1. Tell upstream about `MAIN`.
-2. The older config fault still open: the HDMI picture one text row off in config. The
-   warm restart came back cleanly once; try it a few more times.
+2. The warm restart out of config came back cleanly once; try it a few more times.
+   (The HDMI picture one text row off in config is closed: it went away once the
+   picture was steady, the user says.)
 3. SNDTEST on the card (2026-12-11, dual AY): choices 1 and 2 are two different notes,
    so sound chip 1 works. Still to hear: choice 3, and the beeper in a Lambda mode.
 4. The TS1500 option (above): measure when D6 settles at 8000h..9FFFh with the option
    off, run MEMTEST with the option off at 32K, and load a program that uses RAM
-   above 8000h. Later, have the config ROM
-   find the TS1500's RAM and set the option itself.
+   above 8000h.
