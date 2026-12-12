@@ -152,7 +152,7 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
      wait_for_hi(Z80_MREQ);
      wait_for_hi(Z80_RD);
      set_data_in();
-@@ -419,8 +488,27 @@
+@@ -419,8 +488,37 @@
      }
      else
      {
@@ -177,10 +177,20 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
 +                z80Data = vdp_status(vdpF, vdpC, vdp5);
 +                vdpRead = 2;
 +                break;
++            case (VDP_RENDER_US):
++                if (!vdpEnabled)
++                    goto not_ours;
++                z80Data = vdpRenderUs;
++                break;
++            case (VDP_RENDER_LATE):
++                if (!vdpEnabled)
++                    goto not_ours;
++                z80Data = vdpRenderLate;
++                break;
              case (OPENSPAND_LO):
                  // zxpand buffer read
                  z80Data = latd;
-@@ -462,6 +550,7 @@
+@@ -462,6 +560,7 @@
                  z80Data = 0xFF;
                  break;
              default:
@@ -188,7 +198,7 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
                  wait_for_hi(Z80_IORQ);
                  wait_for_hi(Z80_RD);
                  return;
-@@ -470,6 +559,10 @@
+@@ -470,6 +569,10 @@
          wait_for_hi(Z80_IORQ);
          wait_for_hi(Z80_RD);
          set_data_in();
@@ -199,7 +209,7 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
      }
  }
  
-@@ -481,6 +574,7 @@
+@@ -481,6 +584,7 @@
      {   // ANY IO-write ends VSYNC and restarts lineCounter
          vsync_off();
          line_counter_restart();
@@ -207,7 +217,7 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
      }
      switch (z80Addr & 0xFF) // 8-bit addr lo
      {
-@@ -689,6 +783,14 @@
+@@ -689,6 +793,14 @@
                  multicore_doorbell_set_other_core(doorbell_psg_write);
              }
              break;
@@ -222,7 +232,7 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
          case (0xFD): // disable NMI generator
              NMI_generator = 0;
              // Prepare for coming keyboard scan,
-@@ -703,13 +805,6 @@
+@@ -703,13 +815,6 @@
      }
      wait_for_hi(Z80_IORQ);
      wait_for_hi(Z80_WR);
@@ -590,12 +600,28 @@ diff -ruN a/config_impl.h b/config_impl.h
      if (audioMode == AUDIO_MODE_DUAL_AY)
      {
          zx81_screen_print_at((char *)"A: AUDIO MODE DUAL AY-3-8910    ", 0, printLine);
-@@ -693,6 +716,21 @@
-                         break;
-                     case 'B': // set limit for M1NOT-enabled code execution
+@@ -307,6 +330,17 @@
+     }
+     printLine++;
+     //################################
++    // OpenSpand Card: the TMS9918A on ports 3Fh and 7Fh, its picture on HDMI
++    if (tms9918Mode == 1)
++    {
++        zx81_screen_print_at((char *)"9: TMS9918A ON (PORTS 3F 7F)", 0, printLine);
++    }
++    else
++    {
++        zx81_screen_print_at((char *)"9: TMS9918A OFF             ", 0, printLine);
++    }
++    printLine++;
++    //################################
+     if (joyMode == 0)
+     {
+         zx81_screen_print_at((char *)"J: JOYSTICK CURSOR + 0     ", 0, printLine);
+@@ -695,12 +729,32 @@
                          m1NotFix = (m1NotFix & 1) ^ 1;
-+                        config_banner();
-+                        break;
+                         config_banner();
+                         break;
 +                    case 'O': // OpenSpand Card: 8000h..BFFFh from the card, a TS1500's own RAM, or auto
 +                        if (ts1500Ram == TS1500_RAM_AUTO)
 +                        {
@@ -609,13 +635,26 @@ diff -ruN a/config_impl.h b/config_impl.h
 +                        {
 +                            ts1500Ram = TS1500_RAM_AUTO;
 +                        }
++                        config_banner();
++                        break;
+                     case 'A': // toggle audio mode AY/YM
+                         audio_mode_set(audioMode + 1);
                          config_banner();
                          break;
-                     case 'A': // toggle audio mode AY/YM
+                     case 'G': // toggle gfx mode
+                         gfx_mode_set(gfxMode + 1);
++                        config_banner();
++                        break;
++                    case '9': // OpenSpand Card: TMS9918A on or off
++                        tms9918Mode = tms9918Mode == 1 ? 0 : 1;
++                        vdpEnabled = tms9918Mode;
+                         config_banner();
+                         break;
+                     case 'V': // toggle video mode
 diff -ruN a/dvi_impl.h b/dvi_impl.h
 --- a/dvi_impl.h	1969-12-31 19:00:00
 +++ b/dvi_impl.h	2026-12-11 14:35:28
-@@ -0,0 +1,606 @@
+@@ -0,0 +1,655 @@
 +/*
 +DVI out over HSTX for the OpenSpand Card v0.2, in place of upstream's composite video.
 +
@@ -637,6 +676,11 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +with InfoFrames, audio clock regeneration or audio samples from audio_impl.h's 48 kHz
 +ring. A line's blanking is a command list in one of 15 slots, filled by the line
 +interrupt 7 or 8 lines ahead.
++
++With the TMS9918A on (config option 9) and its picture turned on (register 1, bit 6),
++frames show the TMS9918A's picture in place of the ZX81's: its 256 x 192 in the middle
++of the 320 x 240, with a border in the backdrop colour, doubled both ways as before. The
++line interrupt draws each TMS line (tms9918_render.h) as it would a ZX81 frame line.
 +
 +This file is part of OpenSpand (GPL-3.0-or-later).
 +*/
@@ -677,6 +721,7 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +}
 +#define memset dvi_memset
 +#include "hdmi_packet.h"
++#include "tms9918_render.h"
 +
 +// Horizontally, two pixels per T-state. A line is placed by the T-state of its first
 +// byte, snapped to the ZX81's 4 T-state character slots. Where lines start depends on the
@@ -1008,9 +1053,47 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +static const uint8_t dviBlackRow[DVI_FB_STRIDE] = {0}; // all 0: black
 +static unsigned dviMissed = DVI_MISSED_TO_BLANK;
 +
++// TMS9918A: whether this frame shows its picture, its colours doubled for the 2:1
++// output, and the longest line drawn so far this frame, in microseconds.
++static bool dviTms;
++static uint16_t dviTmsColour[16];
++static uint32_t dviTmsLongest;
++
++static void __not_in_flash_func(dvi_render_tms)(unsigned fbY, uint16_t *out)
++{
++    const unsigned top = (DVI_FB_H - TMS_H) / 2, left = (DVI_FB_W - TMS_W) / 2;
++    const uint16_t back = dviTmsColour[vdp.reg[7] & 0x0F];
++    if (fbY < top || fbY >= top + TMS_H) {
++        for (unsigned i = 0; i < DVI_FB_W; i++)
++            out[i] = back;
++        return;
++    }
++    uint32_t start = timer_hw->timerawl;
++    uint8_t pix[TMS_W];
++    tms_line(fbY - top, pix);
++    for (unsigned i = 0; i < left; i++)
++        out[i] = out[left + TMS_W + i] = back;
++    for (unsigned i = 0; i < TMS_W; i++)
++        out[left + i] = dviTmsColour[pix[i]];
++    uint32_t took = timer_hw->timerawl - start;
++    if (took > dviTmsLongest)
++        dviTmsLongest = took;
++    // Late if the control channel has already loaded this line's pixel block: frame
++    // line fbY goes out first as output line 2 fbY, whose block is blank + 4 fbY + 1.
++    const unsigned blank = V_TOTAL - V_ACTIVE;
++    unsigned next = ((uint32_t)dma_hw->ch[dviControl].read_addr - (uint32_t)dviBlocks) /
++                    sizeof(dvi_block_t);
++    if (next > blank + 4 * fbY + 1 && next < DVI_BLOCKS - 1)
++        vdpRenderLate = vdpRenderLate + 1;
++}
++
 +static void __not_in_flash_func(dvi_render)(unsigned fbY)
 +{
 +    uint32_t *out = dviLineBuf[fbY % DVI_LINE_BUFS];
++    if (dviTms) {
++        dvi_render_tms(fbY, (uint16_t *)out);
++        return;
++    }
 +    const uint8_t *in = dviMissed >= DVI_MISSED_TO_BLANK ? dviBlackRow : dviFb[dviShow][fbY];
 +    for (unsigned i = 0; i < DVI_FB_STRIDE; i++, out += 4) {
 +        const uint32_t *e = dviExpand[in[i]];
@@ -1020,6 +1103,7 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +
 +static void __not_in_flash_func(dvi_new_frame)(void)
 +{
++    dviTms = vdpEnabled && (vdp.reg[1] & VDP_R1_BLANK);
 +    if (dviReady != 0xFF) {
 +        dviShow = dviReady;
 +        dviReady = 0xFF;
@@ -1089,6 +1173,8 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +        if (!dviTmsFrameMarked) {
 +            dviTmsFrameMarked = true;
 +            vdp_frame_end();
++            vdpRenderUs = dviTmsLongest > 255 ? 255 : (uint8_t)dviTmsLongest;
++            dviTmsLongest = 0;
 +        }
 +    } else {
 +        dviTmsFrameMarked = false;
@@ -1204,6 +1290,8 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +// After dvi_clocks_init() and pio_video_code_init() (for borderInverter).
 +void dvi_init(void)
 +{
++    for (unsigned c = 0; c < 16; c++)
++        dviTmsColour[c] = tmsRgb332[c] * 0x0101u;
 +    for (unsigned b = 0; b < 256; b++) {
 +        uint8_t *out = (uint8_t *)dviExpand[b];
 +        for (unsigned i = 0; i < 8; i++)
@@ -1252,11 +1340,12 @@ diff -ruN a/globals.h b/globals.h
  #define OPENSPAND_VERSION_STRING "0.51.4"
  // IO addresses
  #define OPENSPAND_LO        0x07
-@@ -108,7 +128,13 @@
+@@ -108,8 +128,16 @@
  #define m1NotFix            persistentVariables[19]
  #define OpenSpandExtended   persistentVariables[20]
  #define refreshFrom649Rom   persistentVariables[21]
 -#define pvNotUsed0          persistentVariables[22]
+-#define pvCheckSum          persistentVariables[23]
 +// OpenSpand Card: who answers reads of 8000h..BFFFh. A TS1500's own 16K of RAM does,
 +// once RAMCS is held high (the card holds it high always). AUTO goes by what
 +// ts1500_detect() found at power-on; any other saved value, 0xFF included, means AUTO.
@@ -1264,10 +1353,13 @@ diff -ruN a/globals.h b/globals.h
 +#define TS1500_RAM_CARD     0
 +#define TS1500_RAM_OWN      1
 +#define TS1500_RAM_AUTO     2
- #define pvCheckSum          persistentVariables[23]
++// OpenSpand Card: the TMS9918A (tms9918.h). 1 on; anything else, 0xFF included, off.
++#define tms9918Mode         persistentVariables[23]
++#define pvCheckSum          persistentVariables[24]
  
  void persistent_storage_clear(void);
-@@ -123,6 +149,8 @@
+ void persistent_storage_save(void);
+@@ -123,6 +151,8 @@
  void zeddify(char*);
  void init_filesystem(void);
  void deZeddify2(char *, uint);
@@ -1279,7 +1371,15 @@ diff -ruN a/globals.h b/globals.h
 diff -ruN a/globals_impl.h b/globals_impl.h
 --- a/globals_impl.h	2026-12-11 04:50:33
 +++ b/globals_impl.h	2026-12-11 14:35:28
-@@ -37,6 +37,12 @@
+@@ -27,6 +27,7 @@
+ #include "roms.h"
+ #include "Wire.h"
+ #include "pio_video_code.h"
++#include "tms9918.h"
+ extern "C" {
+     #include "src/ff_zxpand/integer.h"
+     #include "src/ff_zxpand/ff.h"
+@@ -37,10 +38,16 @@
  uint8_t * memRfshRead[8];
  uint8_t * memWrite[8];
  uint16_t memBlockMirrorMask[8];
@@ -1292,7 +1392,12 @@ diff -ruN a/globals_impl.h b/globals_impl.h
  uint16_t executeMax;
  uint16_t charTop;
  bool i2cPauseBackground;
-@@ -565,6 +571,36 @@
+-uint8_t persistentVariables[24];
++uint8_t persistentVariables[25];
+ uint8_t eepromZxpand[256];
+ pico_fatfs_spi_config_t openspand_fatfs_spi_config = {
+     spi1,
+@@ -565,6 +572,36 @@
              memBlockMirrorMask[7] = 8191;
              break;
      }
@@ -1329,7 +1434,7 @@ diff -ruN a/globals_impl.h b/globals_impl.h
  }
  
  void gfx_mode_set(uint8_t wantedMode)
-@@ -629,6 +665,10 @@
+@@ -629,6 +666,15 @@
      {   // default to the 649 ROM if invalid value
          refreshFrom649Rom = 1;
      }
@@ -1337,10 +1442,15 @@ diff -ruN a/globals_impl.h b/globals_impl.h
 +    {   // a card never set up reads 0xFF here
 +        ts1500Ram = TS1500_RAM_AUTO;
 +    }
++    if (tms9918Mode != 1)
++    {
++        tms9918Mode = 0;
++    }
++    vdpEnabled = tms9918Mode;
      rom_ram_set(true, romUsed, ramLowSize, ramSize);
      gfx_mode_set(gfxMode);
      joy_mode_set(joyMode);
-@@ -1292,6 +1332,7 @@
+@@ -1292,6 +1338,7 @@
      }
      else
      {
@@ -1348,7 +1458,7 @@ diff -ruN a/globals_impl.h b/globals_impl.h
          if (*p == '$')
          {
              uart_init(zxSerialUart, 38400);
-@@ -1302,6 +1343,7 @@
+@@ -1302,6 +1349,7 @@
              ret = 0x40;
              sb = 0;
          }
@@ -2426,8 +2536,8 @@ diff -ruN a/src/rom/zx81rom_config.h b/src/rom/zx81rom_config.h
    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
 diff -ruN a/tms9918.h b/tms9918.h
 --- a/tms9918.h	1969-12-31 19:00:00
-+++ b/tms9918.h	2026-12-12 09:08:25
-@@ -0,0 +1,58 @@
++++ b/tms9918.h	2026-12-12 09:37:27
+@@ -0,0 +1,68 @@
 +/*
 +TMS9918A VDP for the OpenSpand Card: the board John Oliger designed for the ZX81 and
 +TS1000 (SyncWare News v2 n1, 1984), with Fred Nachbaur's 1986 ROM and software.
@@ -2437,7 +2547,8 @@ diff -ruN a/tms9918.h b/tms9918.h
 +already has (07h, 0Fh, 1Fh, all with A7 low) stay as they are.
 +
 +Core 1 owns the bus side: VRAM, registers, the address and the two-byte control latch.
-+Core 0 will own the picture. The status flags are set by core 0 and cleared by core 1,
++Core 0 owns the picture (tms9918_render.h, drawn from dvi_impl.h): while the VDP is on
++and register 1 shows its picture, the HDMI output carries it in place of the ZX81's. The status flags are set by core 0 and cleared by core 1,
 +so each keeps counts of its own and neither writes the other's words:
 +
 +- core 0 counts frames (vdpFrames), sprite collisions (vdpCollisions) and writes the
@@ -2462,6 +2573,13 @@ diff -ruN a/tms9918.h b/tms9918.h
 +#define VDP_STATUS_5S   0x40    // fifth sprite on a line
 +#define VDP_STATUS_C    0x20    // sprite collision
 +#define VDP_R1_IE       0x20    // register 1: interrupt enable
++#define VDP_R1_BLANK    0x40    // register 1: 1 shows the picture, 0 the backdrop only
++
++// Card only, for measuring the picture while it is new: the longest TMS line core 0
++// drew in the last frame, in microseconds, and how many lines were finished after the
++// HDMI output had started sending them (a count, wrapping at 256).
++#define VDP_RENDER_US   0x5F
++#define VDP_RENDER_LATE 0x5D
 +
 +typedef struct {
 +    uint8_t vram[VDP_VRAM_SIZE];
@@ -2479,6 +2597,8 @@ diff -ruN a/tms9918.h b/tms9918.h
 +extern volatile uint32_t vdpFrames;
 +extern volatile uint32_t vdpCollisions;
 +extern volatile uint32_t vdpFifth;
++extern volatile uint8_t vdpRenderUs;
++extern volatile uint8_t vdpRenderLate;
 +
 +// Called by core 0 as the last picture line ends.
 +static inline void vdp_frame_end(void) { vdpFrames = vdpFrames + 1; }
@@ -2488,8 +2608,8 @@ diff -ruN a/tms9918.h b/tms9918.h
 +#endif // _TMS9918_H_
 diff -ruN a/tms9918_impl.h b/tms9918_impl.h
 --- a/tms9918_impl.h	1969-12-31 19:00:00
-+++ b/tms9918_impl.h	2026-12-12 09:08:25
-@@ -0,0 +1,108 @@
++++ b/tms9918_impl.h	2026-12-12 09:37:27
+@@ -0,0 +1,110 @@
 +/*
 +TMS9918A VDP for the OpenSpand Card: the bus side, run by core 1 (see tms9918.h).
 +
@@ -2513,11 +2633,13 @@ diff -ruN a/tms9918_impl.h b/tms9918_impl.h
 +#include <string.h>
 +
 +vdp_t vdp;
-+volatile bool vdpEnabled = true;    // phase 1: always on; a config line comes with the picture
++volatile bool vdpEnabled;   // config option 9 (tms9918Mode), set by persistent_storage_init()
 +
 +volatile uint32_t vdpFrames;
 +volatile uint32_t vdpCollisions;
 +volatile uint32_t vdpFifth;
++volatile uint8_t vdpRenderUs;
++volatile uint8_t vdpRenderLate;
 +
 +// Core 1's copies of what the Z80 has already seen.
 +static uint32_t vdpFramesSeen;
@@ -2598,6 +2720,246 @@ diff -ruN a/tms9918_impl.h b/tms9918_impl.h
 +}
 +
 +#endif // _TMS9918_IMPL_H_
+diff -ruN a/tms9918_render.h b/tms9918_render.h
+--- a/tms9918_render.h	1969-12-31 19:00:00
++++ b/tms9918_render.h	2026-12-12 09:37:27
+@@ -0,0 +1,236 @@
++/*
++TMS9918A VDP for the OpenSpand Card: the picture, drawn by core 0 a line at a time from
++the VRAM and registers core 1 keeps (see tms9918.h).
++
++The line renderer is vrEmuTms9918's, changed for the card: Graphics I and II, Text and
++Multicolor, sprites (4 to a line), and the fifth-sprite and collision flags, which go
++out through core 0's counts. Changes from vrEmuTms9918:
++
++- 16 x 16 sprites ignore the two low bits of the sprite's name, as the data sheet says;
++- sprite pattern reads stay inside the 16K;
++- the status register's sprite number is the fifth sprite's, or the last one looked at,
++  not an OR of every line's.
++
++The parts taken from vrEmuTms9918 are under its licence as well as OpenSpand's:
++
++    Copyright (c) 2021 Troy Schrapel  (https://github.com/visrealm/vrEmuTms9918)
++
++    Permission is hereby granted, free of charge, to any person obtaining a copy of
++    this software and associated documentation files (the "Software"), to deal in the
++    Software without restriction, including without limitation the rights to use,
++    copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
++    Software, and to permit persons to whom the Software is furnished to do so,
++    subject to the following conditions:
++
++    The above copyright notice and this permission notice shall be included in all
++    copies or substantial portions of the Software.
++
++    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
++    FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
++    COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
++    AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
++    WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
++
++This file is part of OpenSpand (GPL-3.0-or-later).
++*/
++#ifndef _TMS9918_RENDER_H_
++#define _TMS9918_RENDER_H_
++
++#include "tms9918.h"
++
++#define TMS_W           256
++#define TMS_H           192
++
++// TMS9918A colours as RGB332 (vrEmuTms9918's palette, each channel rounded to the
++// nearest level). 0, transparent, is black.
++static const uint8_t tmsRgb332[16] = {
++    0x00, 0x00, 0x39, 0x79, 0x4B, 0x6F, 0xC9, 0x5B,
++    0xE9, 0xED, 0xD5, 0xDA, 0x35, 0xCA, 0xDA, 0xFF,
++};
++
++static uint8_t tmsSpriteBits[TMS_W];    // per pixel: 0, or the sprite colour + 1
++static bool tmsFrameFifth;              // the fifth-sprite flag went up this frame
++
++static inline uint8_t tms_backdrop(const uint8_t *r) { return r[7] & 0x0F; }
++
++static inline uint8_t tms_fg(const uint8_t *r, uint8_t colour)
++{
++    uint8_t c = colour >> 4;
++    return c ? c : tms_backdrop(r);
++}
++
++static inline uint8_t tms_bg(const uint8_t *r, uint8_t colour)
++{
++    uint8_t c = colour & 0x0F;
++    return c ? c : tms_backdrop(r);
++}
++
++static void __not_in_flash_func(tms_sprites)(const uint8_t *r, unsigned y, uint8_t *pix)
++{
++    const bool mag = r[1] & 0x01;
++    const bool big = r[1] & 0x02;
++    const int size = big ? 16 : 8;
++    const int sizePx = size << mag;
++    const uint8_t *attr = vdp.vram + ((r[5] & 0x7F) << 7);
++    const unsigned pattBase = (r[6] & 0x07) << 11;
++    unsigned shown = 0, number = 31;
++    bool fifth = false, collided = false;
++
++    for (unsigned i = 0; i < 32; i++, attr += 4) {
++        int yPos = attr[0];
++        if (yPos == 0xD0) {     // no sprites from here on
++            number = i;
++            break;
++        }
++        if (yPos > 0xE0)        // -31..0: partly off the top
++            yPos -= 256;
++        int row = (int)y - (yPos + 1);  // a sprite's first row is the line after its Y
++        if (mag)
++            row >>= 1;
++        if (row < 0 || row >= size)
++            continue;
++        if (shown == 0) {
++            uint32_t *b = (uint32_t *)tmsSpriteBits;
++            for (unsigned w = 0; w < TMS_W / 4; w++)
++                b[w] = 0;
++        }
++        if (++shown > 4) {
++            fifth = true;
++            number = i;
++            break;
++        }
++        const uint8_t colour = attr[3] & 0x0F;
++        const unsigned patt = pattBase + (attr[2] & (big ? 0xFC : 0xFF)) * 8 + (unsigned)row;
++        int x = attr[1] - ((attr[3] & 0x80) ? 32 : 0); // early clock
++        int end = x + sizePx;
++        if (end > TMS_W)
++            end = TMS_W;
++        uint8_t bits = vdp.vram[patt & VDP_VRAM_MASK];
++        unsigned screenBit = 0, pattBit = 0;
++        for (int sx = x; sx < end; sx++, screenBit++) {
++            if (sx >= 0 && (bits & 0x80)) {
++                // transparent sprites still count for collisions and the fifth sprite
++                if (colour && tmsSpriteBits[sx] < 2)
++                    pix[sx] = colour;
++                if (tmsSpriteBits[sx])
++                    collided = true;
++                else
++                    tmsSpriteBits[sx] = colour + 1;
++            }
++            if (!mag || (screenBit & 1)) {
++                bits <<= 1;
++                if (++pattBit == 8 && big) {    // left half to right half
++                    pattBit = 0;
++                    bits = vdp.vram[(patt + 16) & VDP_VRAM_MASK];
++                }
++            }
++        }
++    }
++
++    if (fifth && !tmsFrameFifth) {
++        tmsFrameFifth = true;
++        vdpFifth = ((vdpFifth >> 8) + 1) << 8 | number;
++    } else if (!tmsFrameFifth) {
++        vdpFifth = (vdpFifth & ~0x1Fu) | number;
++    }
++    if (collided)
++        vdpCollisions = vdpCollisions + 1;
++}
++
++static void __not_in_flash_func(tms_graphics1)(const uint8_t *r, unsigned y, uint8_t *pix)
++{
++    const uint8_t *names = vdp.vram + ((r[2] & 0x0F) << 10) + (y >> 3) * 32;
++    const uint8_t *patterns = vdp.vram + ((r[4] & 0x07) << 11) + (y & 7);
++    const uint8_t *colours = vdp.vram + (r[3] << 6);
++    for (unsigned tx = 0; tx < 32; tx++) {
++        uint8_t name = names[tx];
++        uint8_t bits = patterns[name * 8];
++        uint8_t colour = colours[name >> 3];
++        uint8_t fg = tms_fg(r, colour), bg = tms_bg(r, colour);
++        for (unsigned b = 0; b < 8; b++, bits <<= 1)
++            *pix++ = (bits & 0x80) ? fg : bg;
++    }
++}
++
++static void __not_in_flash_func(tms_graphics2)(const uint8_t *r, unsigned y, uint8_t *pix)
++{
++    const unsigned tileY = y >> 3;
++    const uint8_t *names = vdp.vram + ((r[2] & 0x0F) << 10) + tileY * 32;
++    // The low bits of registers 3 and 4 mask the name and pick the thirds, as the
++    // chip does (vrEmuTms9918's reading of it).
++    const uint8_t nameMask = ((r[3] & 0x7F) << 3) | 0x07;
++    const unsigned third = ((tileY & 0x18) >> 3) & (r[4] & 0x03);
++    const unsigned offset = third << 11;
++    const uint8_t *patterns = vdp.vram + ((r[4] & 0x04) << 11) + offset + (y & 7);
++    const uint8_t *colours = vdp.vram + ((r[3] & 0x80) << 6) + (offset & ((r[3] & 0x60) << 6)) + (y & 7);
++    for (unsigned tx = 0; tx < 32; tx++) {
++        unsigned at = (names[tx] & nameMask) * 8;
++        uint8_t bits = patterns[at];
++        uint8_t colour = colours[at];
++        uint8_t fg = tms_fg(r, colour), bg = tms_bg(r, colour);
++        for (unsigned b = 0; b < 8; b++, bits <<= 1)
++            *pix++ = (bits & 0x80) ? fg : bg;
++    }
++}
++
++static void __not_in_flash_func(tms_text)(const uint8_t *r, unsigned y, uint8_t *pix)
++{
++    const uint8_t *names = vdp.vram + ((r[2] & 0x0F) << 10) + (y >> 3) * 40;
++    const uint8_t *patterns = vdp.vram + ((r[4] & 0x07) << 11) + (y & 7);
++    const uint8_t bg = tms_backdrop(r), fg = tms_fg(r, r[7]);
++    for (unsigned i = 0; i < 8; i++)
++        pix[i] = pix[TMS_W - 8 + i] = bg;
++    pix += 8;
++    for (unsigned tx = 0; tx < 40; tx++) {
++        uint8_t bits = patterns[names[tx] * 8];
++        for (unsigned b = 0; b < 6; b++, bits <<= 1)
++            *pix++ = (bits & 0x80) ? fg : bg;
++    }
++}
++
++static void __not_in_flash_func(tms_multicolour)(const uint8_t *r, unsigned y, uint8_t *pix)
++{
++    const unsigned tileY = y >> 3;
++    const uint8_t *names = vdp.vram + ((r[2] & 0x0F) << 10) + tileY * 32;
++    const uint8_t *patterns = vdp.vram + ((r[4] & 0x07) << 11) + ((y >> 2) & 1) + (tileY & 3) * 2;
++    for (unsigned tx = 0; tx < 32; tx++, pix += 8) {
++        uint8_t colour = patterns[names[tx] * 8];
++        uint8_t fg = tms_fg(r, colour), bg = tms_bg(r, colour);
++        pix[0] = pix[1] = pix[2] = pix[3] = fg;
++        pix[4] = pix[5] = pix[6] = pix[7] = bg;
++    }
++}
++
++// TMS line y (0..191) as 256 colour numbers, 1..15 (0 only where the backdrop is 0).
++static void __not_in_flash_func(tms_line)(unsigned y, uint8_t *pix)
++{
++    uint8_t r[8];
++    for (unsigned i = 0; i < 8; i++)
++        r[i] = vdp.reg[i];
++    if (y == 0)
++        tmsFrameFifth = false;
++    if (!(r[1] & 0x40)) {           // blanked: the backdrop, and no sprites
++        for (unsigned i = 0; i < TMS_W; i++)
++            pix[i] = tms_backdrop(r);
++        return;
++    }
++    if (r[0] & 0x02) {
++        tms_graphics2(r, y, pix);
++    } else {
++        switch ((r[1] >> 3) & 3) {
++        case 1:
++            tms_multicolour(r, y, pix);
++            break;
++        case 2:
++            tms_text(r, y, pix);
++            return;                 // no sprites in Text mode
++        default:
++            tms_graphics1(r, y, pix);
++            break;
++        }
++    }
++    tms_sprites(r, y, pix);
++}
++
++#endif // _TMS9918_RENDER_H_
 diff -ruN a/ts1500_probe.h b/ts1500_probe.h
 --- a/ts1500_probe.h	1969-12-31 19:00:00
 +++ b/ts1500_probe.h	2026-12-11 14:35:28

@@ -9,12 +9,13 @@ status register on the bus, with no picture yet. From hdmi-14 the card answers:
 | 7Fh | status | control: a value then 80h + register, or an address pair |
 
 Only these two exact ports: the original board answered every port with A7 low, which
-would take OpenSpand's own 07h, 0Fh and 1Fh. So far the VDP is always on; a config
-line comes with the picture (phase 2).
+would take OpenSpand's own 07h, 0Fh and 1Fh. In hdmi-14 and hdmi-15 the VDP is always
+on; a config line comes with the picture (phase 2). From hdmi-16 the VDP is config option 9, off until
+set: turn it on (and save with S) before running VDPTEST.
 
 The status register's frame flag F is set as each HDMI frame's 192nd TMS line ends,
-about 60 times a second. Sprite flags (5S, C) stay clear until something draws
-sprites.
+about 60 times a second. Sprite flags (5S, C) stay clear until the TMS picture is on
+and draws sprites (`../vdppic`).
 
 ## On the computer
 
@@ -62,7 +63,7 @@ rate test runs in FAST mode, and run at 50 Hz the rest of the time.
 
 ## On the desktop
 
-Two checks, neither needing the card:
+Three checks, none needing the card:
 
 - `test_ports.c` gives the card's port code (`tms9918_impl.h` from the patched
   OpenSpand_SW) and vrEmuTms9918 the same 5 million random port operations, and
@@ -82,6 +83,19 @@ Two checks, neither needing the card:
 
   ```bash
   cc -O2 -shared -fPIC -I <OpenSpand_SW> -o vdpshim.so vdpshim.c && python3 test_vdptest.py
+  ```
+
+- `test_render.c` gives the card's line renderer (`tms9918_render.h`) and
+  vrEmuTms9918's 4,000 frames of random VRAM and registers, 1,000 in each mode, with
+  sprites: every pixel must agree, and so must the fifth-sprite and collision flags
+  and the sprite number. The card differs on purpose in two places, tested on their
+  own: a 16 x 16 sprite ignores its name's low two bits, and sprite pattern reads stay
+  inside the 16K. Six bugs put in by hand (magnified sprites, sprite priority, the
+  Multicolor row, the Graphics II colour thirds, the early clock, the four-sprite
+  limit) were all found.
+
+  ```bash
+  cc -O2 -I <OpenSpand_SW> -I <vrEmuTms9918>/src -o test_render test_render.c <vrEmuTms9918>/src/vrEmuTms9918.c && ./test_render
   ```
 
 `<OpenSpand_SW>` is upstream OpenSpand_SW with `../card-pins.patch` applied.

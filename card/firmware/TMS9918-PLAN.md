@@ -240,7 +240,12 @@ copies the counts. No locks on the bus path.
    all 16K, and the frame flag at the right rate. Bus timing not yet swept.
 2. **The picture.** Rendering on core 0, the TMS path in the DVI code, and the config
    line. Measure render time per line. Test with a .P that sets Graphics I and writes
-   the name, pattern and colour tables in FAST mode, with no NMI needed.
+   the name, pattern and colour tables in FAST mode, with no NMI needed. Written,
+   2026-12-12 (hdmi-16, `vdppic/`): config option 9; the picture shows while register
+   1 turns it on; the renderer matches vrEmuTms9918 on 4,000 random frames
+   (`vdptest/test_render.c`) and VDPPIC runs in a Z80 model. On a ZX81 the test card
+   matched the expected picture: the longest line 34 µs of about 60, none late,
+   status E4h (F, 5S, C and the fifth sprite's number) through the bus.
 3. **Frame tick.** Status counts, pending NMI, injection and HALT. Test first under the
    stock ROM with the injected CALL aimed at a handler in RAM that counts frames (the
    target address is the only thing that changes).

@@ -234,8 +234,11 @@ shows WRX hi-res (Dungeon of Ymir, once OpenSpand's own settings are right for i
 - **TMS9918A** (from hdmi-14): the start of an emulation of John Oliger's TMS9918A
   video board (`firmware/TMS9918-PLAN.md`). Core 1 answers port 3Fh (VRAM data) and
   7Fh (control and status) with 16K of VRAM, the registers and a status register whose
-  frame flag the HDMI output sets about 60 times a second. There is no TMS picture yet,
-  and the VDP is always on. `firmware/vdptest` tests it from the Z80: on a ZX81
+  frame flag the HDMI output sets about 60 times a second. From hdmi-16 it is config
+  option **9** (off until set), and while register 1 turns its picture on, the HDMI
+  output shows the TMS picture in place of the ZX81's (`firmware/vdppic`: on a ZX81 the
+  test card came out as expected, its longest line drawn in 34 µs). No frame interrupt
+  yet. `firmware/vdptest` tests the ports from the Z80: on a ZX81
   (2026-12-12), 0 bad bytes in 9 passes of all 16K and the frame flag at the right
   rate, with a steady HDMI picture. That ZX81 turned out to be set for 50 Hz (MARGIN
   55, 50.2 frames a second on a listening card).
