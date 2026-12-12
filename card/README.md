@@ -197,15 +197,19 @@ shows WRX hi-res (Dungeon of Ymir, once OpenSpand's own settings are right for i
 - **TS1500 RAM**: a TS1500 moves its own 16K of RAM up to 8000h..BFFFh when RAMCS is
   held high, and the card holds it high. Both then drive the bus on reads there. Where
   they differ the TS1500's RAM wins, but late: D6 is still wrong 395 ns into the read
-  on a listening card. The config menu has a line for it: `O: 32-48K
-  RAM FROM CARD` (as upstream, for a ZX81 or TS1000) or `O: 32-48K RAM FROM TS1500`. Set
-  to TS1500, the card leaves reads of 8000h..BFFFh alone, whatever RAM size is set, and
-  only copies writes there for its own picture. So a TS1500 has at least 32K, though a
-  ZX81 ROM only finds the first 16K by itself (RAMTOP has to be POKEd for more). On a
-  TS1500 (2026-12-11) with the option on, bytes POKEd at 8000h and BFFFh read back
-  right, and with RAMTOP POKEd to 49152 the machine runs with its stack there; a
-  listening card shows the card off the bus for those reads. `firmware/memtest` tests
-  every byte of that RAM and finds none bad. Not yet done: a program loaded into it.
+  on a listening card. So for a TS1500 the card leaves reads of 8000h..BFFFh alone,
+  whatever RAM size is set, and only copies writes there for its own picture. The
+  config menu line `O: 32-48K RAM` chooses: `FROM CARD` (as upstream, for a ZX81 or
+  TS1000), `FROM TS1500`, or `AUTO`, which shows what it found. For AUTO the card runs
+  a short probe on the Z80 at power-on, in place of the ROM, that writes and reads
+  back a byte in each 8K half while the card keeps off the bus (`firmware/ts1500probe`).
+  A card never set up starts on AUTO. A ZX81 ROM only finds the first 16K by itself
+  (RAMTOP has to be POKEd for more). On a TS1500 (2026-12-11) with `FROM TS1500`,
+  `firmware/memtest` finds no bad byte in that RAM, the machine runs with its stack
+  there, and a listening card shows the card off the bus. With hdmi-13 the same
+  TS1500 shows `AUTO (TS1500)`, and on AUTO the card is off the bus in both halves.
+  Moved to a TS1000, the same card shows `AUTO (CARD)`. Not yet done: a program
+  loaded into that RAM.
 - **Video PIO**: GPIO base 16, with `.define Z80_CLK 40`. Pioasm stores that as 8 and
   `pio_add_program()` turns it into index 24 of the window. Don't write 24 in the source:
   the loader would turn it into GPIO24, which is A11. After editing the `.pio` file,
