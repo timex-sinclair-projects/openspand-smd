@@ -1,4 +1,4 @@
-diff -ruN a/HRT.h b/HRT.h
+diff -ruN -x .git a/HRT.h b/HRT.h
 --- a/HRT.h	2026-12-11 04:50:33
 +++ b/HRT.h	2026-12-11 14:35:28
 @@ -48,11 +48,10 @@
@@ -14,7 +14,7 @@ diff -ruN a/HRT.h b/HRT.h
 -__force_inline void iorq_m1(void);
  
  #endif // _HRT_H_
-diff -ruN a/HRT_impl.h b/HRT_impl.h
+diff -ruN -x .git a/HRT_impl.h b/HRT_impl.h
 --- a/HRT_impl.h	2026-12-11 04:50:33
 +++ b/HRT_impl.h	2026-12-11 14:35:28
 @@ -22,6 +22,11 @@
@@ -56,7 +56,7 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
  __force_inline  void set_data_out(uint8_t data)
  {
      gpio_put_masked(0xFF, data);
-@@ -90,16 +109,63 @@
+@@ -90,16 +109,88 @@
      while (gpio_get(pin));
  }
  
@@ -78,10 +78,21 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
 +    uint32_t pins = gpio_get_all_lo();
 +    uint32_t again;
 +    uint32_t drive;
++    // OpenSpand Card: the TMS9918A's NMI may answer this fetch with bytes of its own
++    // (tms9918_impl.h). One test of a flag when it can't.
++    const bool vdpArmed = vdp_m1_armed();
++    uint8_t vdpReal = 0;
++    uint32_t vdpServed = 0;
 +    for (;;)
 +    {
 +        z80Addr = z80_addr_from(pins);
 +        z80OpCode = z80_opcode_at(z80Addr);
++        if (__builtin_expect(vdpArmed, 0))
++        {
++            vdpReal = z80OpCode;
++            vdpServed = vdp_m1_byte(z80Addr, z80OpCode);
++            z80OpCode = (uint8_t)vdpServed;
++        }
 +        drive = memDrive[z80Addr >> 13];    // none where a TS1500's own RAM answers
 +        __asm__ volatile ("" : "+r" (drive));   // look it up here, not after MREQ falls
 +        gpio_put_masked(0xFF, z80OpCode);
@@ -120,13 +131,27 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
 +    {
 +        z80Addr = z80_addr_from(again);
 +        z80OpCode = z80_opcode_at(z80Addr);
++        if (__builtin_expect(vdpArmed, 0))
++        {
++            vdpReal = z80OpCode;
++            vdpServed = vdp_m1_byte(z80Addr, z80OpCode);
++            z80OpCode = (uint8_t)vdpServed;
++        }
 +        gpio_put_masked(0xFF, z80OpCode);
 +        gpio_set_dir_masked(0xFF, memDrive[z80Addr >> 13]);
++    }
++    if (__builtin_expect(vdpArmed, 0))
++    {
++        vdp_m1_done(z80Addr, vdpServed, vdpReal);
++    }
++    else
++    {
++        vdp_m1_note(z80Addr, z80OpCode);
 +    }
      // Should video data be serialised or not?
      // Needed for PIO video generation, ZX81 ULA does its own thing.
      if ((z80Addr > executeMax) && ((z80OpCode & 64) == 0) && (gpio_get(Z80_HALT) == 1))
-@@ -118,6 +184,7 @@
+@@ -118,6 +209,7 @@
              );
              pixel_data_push((z80OpCode & 128) ? z80Data : (z80Data ^ 255));
              set_data_out(z80Data);
@@ -134,7 +159,7 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
              wait_for_hi(Z80_MREQ);
              wait_for_hi(Z80_RFSH);
              set_data_in();
-@@ -127,6 +194,7 @@
+@@ -127,6 +219,7 @@
              z80Data = videoInverter ^ zx81MemRfshRead(z80Addr);
              pixel_data_push((z80OpCode & 128) ? z80Data : (z80Data ^ 255));
              set_data_out(z80Data);
@@ -142,17 +167,26 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
              wait_for_hi(Z80_MREQ);
              wait_for_hi(Z80_RFSH);
              set_data_in();
-@@ -149,7 +217,8 @@
+@@ -149,7 +242,17 @@
  {   // memory read
      uint16_t z80Addr = z80_addr_get();
      uint8_t z80Data = zx81MemRead(z80Addr);
 -    set_data_out(z80Data);
++    const bool vdpInjecting = vdpInj != VDP_INJ_IDLE;
++    if (__builtin_expect(vdpInjecting, 0))
++    {   // OpenSpand Card: the TMS9918A's NMI (tms9918_impl.h)
++        z80Data = vdp_read(z80Addr, z80Data);
++    }
 +    gpio_put_masked(0xFF, z80Data);
 +    gpio_set_dir_out_masked(memDrive[z80Addr >> 13]);   // none where a TS1500's own RAM answers
++    if (__builtin_expect(vdpInjecting, 0))
++    {   // with the byte on the bus: the next fetch's flags, should the injection be over
++        vdp_read_done();
++    }
      wait_for_hi(Z80_MREQ);
      wait_for_hi(Z80_RD);
      set_data_in();
-@@ -419,8 +488,37 @@
+@@ -419,8 +522,37 @@
      }
      else
      {
@@ -190,7 +224,7 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
              case (OPENSPAND_LO):
                  // zxpand buffer read
                  z80Data = latd;
-@@ -462,6 +560,7 @@
+@@ -462,6 +594,7 @@
                  z80Data = 0xFF;
                  break;
              default:
@@ -198,7 +232,7 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
                  wait_for_hi(Z80_IORQ);
                  wait_for_hi(Z80_RD);
                  return;
-@@ -470,6 +569,10 @@
+@@ -470,6 +603,10 @@
          wait_for_hi(Z80_IORQ);
          wait_for_hi(Z80_RD);
          set_data_in();
@@ -209,7 +243,7 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
      }
  }
  
-@@ -481,6 +584,7 @@
+@@ -481,6 +618,7 @@
      {   // ANY IO-write ends VSYNC and restarts lineCounter
          vsync_off();
          line_counter_restart();
@@ -217,7 +251,7 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
      }
      switch (z80Addr & 0xFF) // 8-bit addr lo
      {
-@@ -689,6 +793,14 @@
+@@ -689,6 +827,14 @@
                  multicore_doorbell_set_other_core(doorbell_psg_write);
              }
              break;
@@ -232,7 +266,7 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
          case (0xFD): // disable NMI generator
              NMI_generator = 0;
              // Prepare for coming keyboard scan,
-@@ -703,13 +815,6 @@
+@@ -703,13 +849,6 @@
      }
      wait_for_hi(Z80_IORQ);
      wait_for_hi(Z80_WR);
@@ -246,7 +280,7 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
  }
  
  #endif // _HRT_IMPL_H_
-diff -ruN a/OpenSpand_SW.ino b/OpenSpand_SW.ino
+diff -ruN -x .git a/OpenSpand_SW.ino b/OpenSpand_SW.ino
 --- a/OpenSpand_SW.ino	2026-12-11 04:50:33
 +++ b/OpenSpand_SW.ino	2026-12-11 14:35:28
 @@ -29,8 +29,8 @@
@@ -382,7 +416,7 @@ diff -ruN a/OpenSpand_SW.ino b/OpenSpand_SW.ino
              }
              // no else by design
          }
-diff -ruN a/audio.h b/audio.h
+diff -ruN -x .git a/audio.h b/audio.h
 --- a/audio.h	2026-12-11 04:50:33
 +++ b/audio.h	2026-12-11 14:35:28
 @@ -40,6 +40,14 @@
@@ -400,7 +434,7 @@ diff -ruN a/audio.h b/audio.h
  void audio_init(void);
  void audio_mode_set(uint8_t);
  
-diff -ruN a/audio_impl.h b/audio_impl.h
+diff -ruN -x .git a/audio_impl.h b/audio_impl.h
 --- a/audio_impl.h	2026-12-11 04:50:33
 +++ b/audio_impl.h	2026-12-11 14:35:28
 @@ -20,11 +20,13 @@
@@ -567,7 +601,7 @@ diff -ruN a/audio_impl.h b/audio_impl.h
      // AY/YM mixer default settings
      psg0_ch0_position  = 127;
      psg1_ch0_position  = 127;
-diff -ruN a/config_impl.h b/config_impl.h
+diff -ruN -x .git a/config_impl.h b/config_impl.h
 --- a/config_impl.h	2026-12-11 04:50:33
 +++ b/config_impl.h	2026-12-11 14:35:28
 @@ -245,6 +245,29 @@
@@ -651,7 +685,7 @@ diff -ruN a/config_impl.h b/config_impl.h
                          config_banner();
                          break;
                      case 'V': // toggle video mode
-diff -ruN a/dvi_impl.h b/dvi_impl.h
+diff -ruN -x .git a/dvi_impl.h b/dvi_impl.h
 --- a/dvi_impl.h	1969-12-31 19:00:00
 +++ b/dvi_impl.h	2026-12-11 14:35:28
 @@ -0,0 +1,655 @@
@@ -1310,7 +1344,7 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +#undef memset
 +
 +#endif // _DVI_IMPL_H_
-diff -ruN a/globals.h b/globals.h
+diff -ruN -x .git a/globals.h b/globals.h
 --- a/globals.h	2026-12-11 04:50:33
 +++ b/globals.h	2026-12-11 14:35:28
 @@ -19,6 +19,26 @@
@@ -1368,7 +1402,7 @@ diff -ruN a/globals.h b/globals.h
  uint8_t zx81MemRead(uint16_t);
  void zx81MemWrite(uint16_t, uint8_t);
  uint8_t zx81MemRfshRead(uint16_t);
-diff -ruN a/globals_impl.h b/globals_impl.h
+diff -ruN -x .git a/globals_impl.h b/globals_impl.h
 --- a/globals_impl.h	2026-12-11 04:50:33
 +++ b/globals_impl.h	2026-12-11 14:35:28
 @@ -27,6 +27,7 @@
@@ -1466,7 +1500,7 @@ diff -ruN a/globals_impl.h b/globals_impl.h
      }
      globalData[0] = length & 255;
      globalData[1] = length / 256;
-diff -ruN a/hdmi_packet.h b/hdmi_packet.h
+diff -ruN -x .git a/hdmi_packet.h b/hdmi_packet.h
 --- a/hdmi_packet.h	1969-12-31 19:00:00
 +++ b/hdmi_packet.h	2026-12-11 14:35:28
 @@ -0,0 +1,232 @@
@@ -1702,7 +1736,7 @@ diff -ruN a/hdmi_packet.h b/hdmi_packet.h
 +                         hdmi_terc4[v >> 28 & 15]);
 +    }
 +}
-diff -ruN a/joy_impl.h b/joy_impl.h
+diff -ruN -x .git a/joy_impl.h b/joy_impl.h
 --- a/joy_impl.h	2026-12-11 04:50:33
 +++ b/joy_impl.h	2026-12-11 14:35:28
 @@ -19,6 +19,8 @@
@@ -1783,7 +1817,7 @@ diff -ruN a/joy_impl.h b/joy_impl.h
      }
  
      // Cheap (8 bytes) - keeps mergedKeyData fresh for core1's iorq_rd() without
-diff -ruN a/leds.h b/leds.h
+diff -ruN -x .git a/leds.h b/leds.h
 --- a/leds.h	2026-12-11 04:50:33
 +++ b/leds.h	2026-12-11 14:35:28
 @@ -28,11 +28,15 @@
@@ -1833,7 +1867,7 @@ diff -ruN a/leds.h b/leds.h
  }
  
  static void __force_inline led_green_forced_on(void)
-diff -ruN a/leds_impl.h b/leds_impl.h
+diff -ruN -x .git a/leds_impl.h b/leds_impl.h
 --- a/leds_impl.h	2026-12-11 04:50:33
 +++ b/leds_impl.h	2026-12-11 14:35:28
 @@ -21,8 +21,8 @@
@@ -1879,7 +1913,7 @@ diff -ruN a/leds_impl.h b/leds_impl.h
      pwm_init(pwmSliceLEDS, &configGREEN, true);
      led_red_forced_off();
      led_green_forced_off();
-diff -ruN a/pins.h b/pins.h
+diff -ruN -x .git a/pins.h b/pins.h
 --- a/pins.h	2026-12-11 04:50:33
 +++ b/pins.h	2026-12-11 14:35:28
 @@ -17,13 +17,32 @@
@@ -2003,7 +2037,7 @@ diff -ruN a/pins.h b/pins.h
 +#define SD_MOSI             47 // SPI1 TX
  
  #endif // _PINS_H_
-diff -ruN a/pio_video_code.pio b/pio_video_code.pio
+diff -ruN -x .git a/pio_video_code.pio b/pio_video_code.pio
 --- a/pio_video_code.pio	2026-12-11 04:50:33
 +++ b/pio_video_code.pio	2026-12-11 14:35:28
 @@ -19,7 +19,9 @@
@@ -2085,7 +2119,7 @@ diff -ruN a/pio_video_code.pio b/pio_video_code.pio
      pio_sm_set_enabled(pio, sm, true);
  }
  %}
-diff -ruN a/pio_video_code_impl.h b/pio_video_code_impl.h
+diff -ruN -x .git a/pio_video_code_impl.h b/pio_video_code_impl.h
 --- a/pio_video_code_impl.h	2026-12-11 04:50:33
 +++ b/pio_video_code_impl.h	2026-12-11 14:35:28
 @@ -26,6 +26,7 @@
@@ -2163,7 +2197,7 @@ diff -ruN a/pio_video_code_impl.h b/pio_video_code_impl.h
  }
  
  void __force_inline line_counter_restart(void)
-diff -ruN a/pio_video_code_pio.h b/pio_video_code_pio.h
+diff -ruN -x .git a/pio_video_code_pio.h b/pio_video_code_pio.h
 --- a/pio_video_code_pio.h	2026-12-11 04:50:33
 +++ b/pio_video_code_pio.h	2026-12-11 14:35:28
 @@ -1,6 +1,6 @@
@@ -2362,7 +2396,7 @@ diff -ruN a/pio_video_code_pio.h b/pio_video_code_pio.h
      pio_sm_set_enabled(pio, sm, true);
  }
  
-diff -ruN a/reset.h b/reset.h
+diff -ruN -x .git a/reset.h b/reset.h
 --- a/reset.h	2026-12-11 04:50:33
 +++ b/reset.h	2026-12-11 14:35:28
 @@ -24,5 +24,7 @@
@@ -2374,7 +2408,7 @@ diff -ruN a/reset.h b/reset.h
  
  #endif // _RESET_H_
 \ No newline at end of file
-diff -ruN a/reset_impl.h b/reset_impl.h
+diff -ruN -x .git a/reset_impl.h b/reset_impl.h
 --- a/reset_impl.h	2026-12-11 04:50:33
 +++ b/reset_impl.h	2026-12-11 14:35:28
 @@ -25,6 +25,7 @@
@@ -2503,7 +2537,7 @@ diff -ruN a/reset_impl.h b/reset_impl.h
  
  #endif // _RESET_IMPL_H_
 \ No newline at end of file
-diff -ruN a/src/rom/zx81rom_config.asm b/src/rom/zx81rom_config.asm
+diff -ruN -x .git a/src/rom/zx81rom_config.asm b/src/rom/zx81rom_config.asm
 --- a/src/rom/zx81rom_config.asm	2026-12-11 04:50:33
 +++ b/src/rom/zx81rom_config.asm	2026-12-11 14:35:28
 @@ -42,8 +42,13 @@
@@ -2522,7 +2556,7 @@ diff -ruN a/src/rom/zx81rom_config.asm b/src/rom/zx81rom_config.asm
  
  //-------------------------------------
  //###filler
-diff -ruN a/src/rom/zx81rom_config.h b/src/rom/zx81rom_config.h
+diff -ruN -x .git a/src/rom/zx81rom_config.h b/src/rom/zx81rom_config.h
 --- a/src/rom/zx81rom_config.h	2026-12-11 04:50:33
 +++ b/src/rom/zx81rom_config.h	2026-12-11 14:35:28
 @@ -8,7 +8,7 @@
@@ -2534,10 +2568,10 @@ diff -ruN a/src/rom/zx81rom_config.h b/src/rom/zx81rom_config.h
    0xe1, 0x05, 0xc8, 0xcb, 0xd9, 0xed, 0x4f, 0xfb, 0xe9, 0xd1, 0xc8, 0x18,
    0xf8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-diff -ruN a/tms9918.h b/tms9918.h
+diff -ruN -x .git a/tms9918.h b/tms9918.h
 --- a/tms9918.h	1969-12-31 19:00:00
-+++ b/tms9918.h	2026-12-12 09:37:27
-@@ -0,0 +1,68 @@
++++ b/tms9918.h	2026-12-12 10:12:38
+@@ -0,0 +1,83 @@
 +/*
 +TMS9918A VDP for the OpenSpand Card: the board John Oliger designed for the ZX81 and
 +TS1000 (SyncWare News v2 n1, 1984), with Fred Nachbaur's 1986 ROM and software.
@@ -2548,7 +2582,10 @@ diff -ruN a/tms9918.h b/tms9918.h
 +
 +Core 1 owns the bus side: VRAM, registers, the address and the two-byte control latch.
 +Core 0 owns the picture (tms9918_render.h, drawn from dvi_impl.h): while the VDP is on
-+and register 1 shows its picture, the HDMI output carries it in place of the ZX81's. The status flags are set by core 0 and cleared by core 1,
++and register 1 shows its picture, the HDMI output carries it in place of the ZX81's. The NMI (tms9918_impl.h): the card has no wire to /NMI, so core 1 makes the Z80 run
++CALL 0066h by answering an opcode fetch with bytes of its own.
++
++The status flags are set by core 0 and cleared by core 1,
 +so each keeps counts of its own and neither writes the other's words:
 +
 +- core 0 counts frames (vdpFrames), sprite collisions (vdpCollisions) and writes the
@@ -2595,21 +2632,33 @@ diff -ruN a/tms9918.h b/tms9918.h
 +
 +// Written by core 0 only.
 +extern volatile uint32_t vdpFrames;
++extern volatile uint32_t vdpNmiRaised;  // frame ends that pulled INT (and so /NMI) low
 +extern volatile uint32_t vdpCollisions;
 +extern volatile uint32_t vdpFifth;
 +extern volatile uint8_t vdpRenderUs;
 +extern volatile uint8_t vdpRenderLate;
 +
-+// Called by core 0 as the last picture line ends.
-+static inline void vdp_frame_end(void) { vdpFrames = vdpFrames + 1; }
++// Written by core 1 only: the frame count the Z80 last saw in a status read.
++extern volatile uint32_t vdpFramesSeen;
++
++// Called by core 0 as the last picture line ends. INT is F AND IE, and the board wires it
++// to /NMI, which the Z80 takes on a falling edge: so a frame end raises an NMI only if F
++// was clear (status read since the last frame) and IE is set.
++static inline void vdp_frame_end(void)
++{
++    bool fWasClear = vdpFrames == vdpFramesSeen;
++    vdpFrames = vdpFrames + 1;
++    if (fWasClear && vdpEnabled && (vdp.reg[1] & VDP_R1_IE))
++        vdpNmiRaised = vdpNmiRaised + 1;
++}
 +
 +void vdp_reset(void);
 +
 +#endif // _TMS9918_H_
-diff -ruN a/tms9918_impl.h b/tms9918_impl.h
+diff -ruN -x .git a/tms9918_impl.h b/tms9918_impl.h
 --- a/tms9918_impl.h	1969-12-31 19:00:00
-+++ b/tms9918_impl.h	2026-12-12 09:37:27
-@@ -0,0 +1,110 @@
++++ b/tms9918_impl.h	2026-12-12 10:12:38
+@@ -0,0 +1,334 @@
 +/*
 +TMS9918A VDP for the OpenSpand Card: the bus side, run by core 1 (see tms9918.h).
 +
@@ -2638,13 +2687,221 @@ diff -ruN a/tms9918_impl.h b/tms9918_impl.h
 +volatile uint32_t vdpFrames;
 +volatile uint32_t vdpCollisions;
 +volatile uint32_t vdpFifth;
++volatile uint32_t vdpNmiRaised;
 +volatile uint8_t vdpRenderUs;
 +volatile uint8_t vdpRenderLate;
 +
 +// Core 1's copies of what the Z80 has already seen.
-+static uint32_t vdpFramesSeen;
++volatile uint32_t vdpFramesSeen;
 +static uint32_t vdpCollisionsSeen;
 +static uint32_t vdpFifthSeen;
++
++// ---------------------------------------------------------------- the NMI (core 1)
++//
++// At an opcode fetch at X the card answers JR -5 (18h FBh at X, X+1), and then, as the
++// Z80 fetches at X-3, CALL 0066h (CDh 66h 00h). That pushes X, as an NMI at X would,
++// and the handler's RETN comes back to X, where the card serves the real bytes again.
++// It may do this only where the card serves X-3..X+1, below 8000h, and where X starts
++// an instruction (the fetch before it wasn't a prefix).
++//
++// A halted Z80 can't be made to run anything, so while IE is set a HALT fetched from
++// the card's memory is answered with JR $ (18h FEh): the Z80 spins on it instead. For
++// the NMI the card answers JR -4 there and CALL 0066h at X-2, which pushes X+1, the byte
++// after the HALT, as an NMI would.
++//
++// The byte for a fetch is worked out first, perhaps more than once while the address
++// settles (vdp_m1_byte), and only once the cycle is certain does anything change
++// (vdp_m1_done). Operand reads (vdp_read) come in order, each once.
++
++#ifndef VDP_SERVES
++#define VDP_SERVES(a)   (memDrive[(a) >> 13] != 0)  // the card answers reads there
++#endif
++
++enum {
++    VDP_INJ_IDLE, VDP_INJ_JR, VDP_INJ_CALL, VDP_INJ_LO, VDP_INJ_HI, VDP_INJ_SPIN,
++};
++enum { VDP_M1_REAL, VDP_M1_SPIN, VDP_M1_JR, VDP_M1_CALL };   // what vdp_m1_byte served
++
++static uint32_t vdpNmiTaken;    // vdpNmiRaised as of the last NMI given
++static bool vdpWatch;           // IE is set: fetches need looking at
++static uint8_t vdpInj;          // VDP_INJ_*
++static uint8_t vdpInjOffset;    // FBh, or FCh after a HALT
++static uint16_t vdpInjX, vdpInjT;   // where it was fetched; where the CALL goes
++
++// What a fetch looks at, worked out beforehand: after the fetch before it, when the bus
++// is free, and when register 1 changes. A fetch has little time (core 1 must have the
++// byte ready about when MREQ falls), so on the fetch itself the card only compares.
++typedef struct {
++    uint32_t specA;     // a fetch here is answered specB, of kind specK (none: 10000h)
++    uint16_t lastA;     // the last fetch's address
++    uint8_t specB, specK;
++    uint8_t go;         // a fetch elsewhere may become the NMI's JR
++    uint8_t goSame;     // a fetch at lastA again (JR $) may
++    uint8_t pend;       // an NMI is waiting and may be given (a HALT takes it)
++    uint8_t halt;       // IE is set: a HALT becomes JR $
++    uint8_t ok;         // bit n: the card serves the 8K at n * 2000h, below 8000h
++    uint8_t last, prev; // the bytes served at the last fetch and at the one before it
++} vdp_fetch_t;
++static vdp_fetch_t vdpF;
++
++#define VDP_NO_SPEC 0x10000u
++
++__force_inline bool vdp_prefix(uint8_t b)
++{
++    return b == 0xCB || b == 0xDD || b == 0xED || b == 0xFD;
++}
++
++// Work out the flags again. Call after anything they depend on changes.
++__force_inline void vdp_fetch_update(void)
++{
++    const bool idle = vdpInj == VDP_INJ_IDLE;
++    const bool pend = vdpWatch && idle && vdpNmiRaised != vdpNmiTaken;
++    vdpF.pend = pend;
++    vdpF.go = pend && !vdp_prefix(vdpF.last);
++    vdpF.goSame = pend && !vdp_prefix(vdpF.prev);
++    vdpF.halt = vdpWatch && idle;
++}
++
++static void vdp_fetch_ok(void)
++{
++    uint8_t ok = 0;
++    for (int n = 0; n < 4; n++)
++        if (VDP_SERVES(n << 13))
++            ok |= 1 << n;
++    vdpF.ok = ok;
++}
++
++static void vdp_nmi_reset(void)
++{
++    vdpNmiTaken = vdpNmiRaised;
++    vdpWatch = false;
++    vdpInj = VDP_INJ_IDLE;
++    vdpF.specA = VDP_NO_SPEC;
++    vdpF.lastA = 0;
++    vdpF.last = 0;
++    vdpF.prev = 0;
++    vdp_fetch_ok();
++    vdp_fetch_update();
++}
++
++// Note the byte served at a fetch. A fetch at the same address again (JR $, or core 1
++// answering one fetch twice) keeps the byte before it.
++__force_inline void vdp_m1_note(uint16_t a, uint8_t served)
++{
++    if (a != vdpF.lastA) {
++        vdpF.prev = vdpF.last;
++        vdpF.lastA = a;
++    }
++    vdpF.last = served;
++    vdp_fetch_update();
++}
++
++// Only this test is on the fetch path when nothing is going on.
++__force_inline bool vdp_m1_armed(void)
++{
++    return vdpWatch | (vdpInj != VDP_INJ_IDLE);
++}
++
++// Whether X-back..X+1 are all in one 8K the card serves, below 8000h.
++__force_inline bool vdp_room(uint16_t x, unsigned back)
++{
++    const unsigned o = x & 0x1FFF;
++    return o >= back && o != 0x1FFF && ((vdpF.ok >> (x >> 13)) & 1);
++}
++
++// The byte to answer an opcode fetch at a with, given the real one, op; the kind of
++// answer goes in bits 8.. (VDP_M1_*). This runs before MREQ falls: keep it short.
++__force_inline uint32_t vdp_m1_byte(uint16_t a, uint8_t op)
++{
++    if (a == vdpF.specA)
++        return vdpF.specB | (uint32_t)vdpF.specK << 8;
++    if (__builtin_expect(op == 0x76, 0)) {
++        if (vdpF.halt && vdp_room(a, 2))
++            return 0x18 | (vdpF.pend ? VDP_M1_JR : VDP_M1_SPIN) << 8;
++        return op;
++    }
++    if ((a != vdpF.lastA ? vdpF.go : vdpF.goSame) && vdp_room(a, 3))
++        return 0x18 | VDP_M1_JR << 8;
++    return op;
++}
++
++// After the fetch, with the bus free: what was served at a (vdp_m1_byte's answer) and
++// the real byte, op.
++__force_inline void vdp_m1_done(uint16_t a, uint32_t served, uint8_t op)
++{
++    switch (served >> 8) {
++    case VDP_M1_SPIN:
++        vdpInj = VDP_INJ_SPIN;
++        vdpInjX = a;
++        break;
++    case VDP_M1_JR:
++        vdpNmiTaken = vdpNmiRaised;
++        vdpInj = VDP_INJ_JR;
++        vdpInjX = a;
++        vdpInjT = a - (op == 0x76 ? 2 : 3);
++        vdpInjOffset = op == 0x76 ? 0xFC : 0xFB;
++        break;
++    case VDP_M1_CALL:
++        vdpInj = VDP_INJ_LO;
++        break;
++    }
++    if (served >> 8) {
++        // Should the same fetch be answered again, it gets the same byte
++        vdpF.specA = a;
++        vdpF.specB = (uint8_t)served;
++        vdpF.specK = VDP_M1_REAL;
++    } else if (vdpInj != VDP_INJ_IDLE && a != vdpF.specA) {
++        // A fetch the injection didn't expect: it went wrong somewhere. Give up on it
++        // rather than wait for a read that won't come.
++        vdpInj = VDP_INJ_IDLE;
++        vdpF.specA = VDP_NO_SPEC;
++    }
++    vdp_m1_note(a, (uint8_t)served);
++}
++
++// A memory read at a while an injection runs: its operand bytes, or d.
++__force_inline uint8_t vdp_read(uint16_t a, uint8_t d)
++{
++    switch (vdpInj) {
++    case VDP_INJ_JR:
++        if (a == (uint16_t)(vdpInjX + 1)) {
++            vdpInj = VDP_INJ_CALL;
++            vdpF.specA = vdpInjT;       // the fetch there gets the CALL
++            vdpF.specB = 0xCD;
++            vdpF.specK = VDP_M1_CALL;
++            return vdpInjOffset;
++        }
++        break;
++    case VDP_INJ_SPIN:
++        if (a == (uint16_t)(vdpInjX + 1)) {
++            vdpInj = VDP_INJ_IDLE;
++            vdpF.specA = VDP_NO_SPEC;
++            return 0xFE;
++        }
++        break;
++    case VDP_INJ_LO:
++        if (a == (uint16_t)(vdpInjT + 1)) {
++            vdpInj = VDP_INJ_HI;
++            return 0x66;
++        }
++        break;
++    case VDP_INJ_HI:
++        if (a == (uint16_t)(vdpInjT + 2)) {
++            vdpInj = VDP_INJ_IDLE;
++            vdpF.specA = VDP_NO_SPEC;
++            return 0x00;
++        }
++        break;
++    }
++    return d;
++}
++
++// After vdp_read, once its byte is on the bus.
++__force_inline void vdp_read_done(void)
++{
++    if (vdpInj == VDP_INJ_IDLE)
++        vdp_fetch_update();
++}
 +
 +void vdp_reset(void)
 +{
@@ -2656,6 +2913,7 @@ diff -ruN a/tms9918_impl.h b/tms9918_impl.h
 +    vdpFramesSeen = vdpFrames;
 +    vdpCollisionsSeen = vdpCollisions;
 +    vdpFifthSeen = vdpFifth;
++    vdp_nmi_reset();
 +}
 +
 +// The byte for IN (3Fh). Call vdp_data_read_done() once the cycle is over.
@@ -2709,7 +2967,22 @@ diff -ruN a/tms9918_impl.h b/tms9918_impl.h
 +    }
 +    vdp.latched = 0;
 +    if (d & 0x80) {
-+        vdp.reg[d & 7] = vdp.latchByte;
++        uint8_t r = d & 7;
++        if (r == 1) {
++            // IE going on while F is set pulls INT low: an NMI, as at a frame end
++            if ((vdp.latchByte & VDP_R1_IE) && !(vdp.reg[1] & VDP_R1_IE) &&
++                vdpFrames != vdpFramesSeen)
++                vdpNmiTaken = vdpNmiRaised - 1;
++            vdpWatch = vdpEnabled && (vdp.latchByte & VDP_R1_IE);
++            // IE off: drop an NMI not yet given, so that it can't come long after,
++            // the next time IE goes on, into code that doesn't expect it
++            if (!vdpWatch && vdpInj == VDP_INJ_IDLE)
++                vdpNmiTaken = vdpNmiRaised;
++            if (vdpWatch)
++                vdp_fetch_ok();
++            vdp_fetch_update();
++        }
++        vdp.reg[r] = vdp.latchByte;
 +    } else {
 +        vdp.addr = (uint16_t)(vdp.latchByte | ((d & 0x3F) << 8));
 +        if (!(d & 0x40)) {
@@ -2720,9 +2993,9 @@ diff -ruN a/tms9918_impl.h b/tms9918_impl.h
 +}
 +
 +#endif // _TMS9918_IMPL_H_
-diff -ruN a/tms9918_render.h b/tms9918_render.h
+diff -ruN -x .git a/tms9918_render.h b/tms9918_render.h
 --- a/tms9918_render.h	1969-12-31 19:00:00
-+++ b/tms9918_render.h	2026-12-12 09:37:27
++++ b/tms9918_render.h	2026-12-12 10:12:38
 @@ -0,0 +1,236 @@
 +/*
 +TMS9918A VDP for the OpenSpand Card: the picture, drawn by core 0 a line at a time from
@@ -2960,7 +3233,7 @@ diff -ruN a/tms9918_render.h b/tms9918_render.h
 +}
 +
 +#endif // _TMS9918_RENDER_H_
-diff -ruN a/ts1500_probe.h b/ts1500_probe.h
+diff -ruN -x .git a/ts1500_probe.h b/ts1500_probe.h
 --- a/ts1500_probe.h	1969-12-31 19:00:00
 +++ b/ts1500_probe.h	2026-12-11 14:35:28
 @@ -0,0 +1,27 @@

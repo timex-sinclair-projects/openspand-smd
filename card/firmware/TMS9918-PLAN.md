@@ -246,10 +246,15 @@ copies the counts. No locks on the bus path.
    (`vdptest/test_render.c`) and VDPPIC runs in a Z80 model. On a ZX81 the test card
    matched the expected picture: the longest line 34 µs of about 60, none late,
    status E4h (F, 5S, C and the fifth sprite's number) through the bus.
-3. **Frame tick.** Status counts, pending NMI, injection and HALT. Test first under the
-   stock ROM with the injected CALL aimed at a handler in RAM that counts frames (the
-   target address is the only thing that changes).
-   Then run with a listening card to catch any fetch the injection breaks.
+3. **Frame tick.** Status counts, pending NMI, injection and HALT. Done, 2026-12-13
+   (hdmi-17, `vdpnmi/`): on a TS1000 all of VDPNMI's tests pass (120 NMIs in 120 frames
+   with the counts agreeing, HALT, IE on with F set, IE off). Tested under the stock
+   ROM, whose NMI routine in FAST mode only steps A' while A' isn't 0, so A' counts the
+   NMIs and the CALL needs no other target. The first build passed the Z80 model and
+   crashed the computer: deciding the answer on the fetch itself made the card drive
+   it too late. Now it is decided after the fetch before, and the fetch only compares
+   (`vdpnmi/README.md`, "Timing"). Lesson for phase 4 on: anything added to the fetch
+   path is a timing change, and the model can't see it.
 4. **TMS ROM.** Serve Ea (and Eb) and the FDh latch. Boot it and run the
    BASIC hooks (RAND USR 7804, 7868, 7881) and Nachbaur's software.
 5. **Loading.** Merged ROM or card-side .P loading, whichever phase 0 picks.

@@ -18,6 +18,7 @@ sprite pattern reads inside the 16K.
 #include <string.h>
 
 #define __force_inline static inline
+#define VDP_SERVES(a) ((a) < 0x8000)    // the card's ROM and RAM, as in a TS1000
 #define __not_in_flash_func(f) f
 #include "tms9918_impl.h"
 #include "tms9918_render.h"

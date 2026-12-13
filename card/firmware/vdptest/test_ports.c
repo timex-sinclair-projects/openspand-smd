@@ -14,6 +14,7 @@ on its own, as the card's status comes from frame and sprite counts, not a rende
 #include <stdint.h>
 
 #define __force_inline static inline
+#define VDP_SERVES(a) ((a) < 0x8000)    // the card's ROM and RAM, as in a TS1000
 #include "tms9918_impl.h"
 #include "vrEmuTms9918.h"
 

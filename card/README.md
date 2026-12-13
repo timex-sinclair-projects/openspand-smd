@@ -237,8 +237,12 @@ shows WRX hi-res (Dungeon of Ymir, once OpenSpand's own settings are right for i
   frame flag the HDMI output sets about 60 times a second. From hdmi-16 it is config
   option **9** (off until set), and while register 1 turns its picture on, the HDMI
   output shows the TMS picture in place of the ZX81's (`firmware/vdppic`: on a ZX81 the
-  test card came out as expected, its longest line drawn in 34 µs). No frame interrupt
-  yet. `firmware/vdptest` tests the ports from the Z80: on a ZX81
+  test card came out as expected, its longest line drawn in 34 µs). From hdmi-17 the
+  frame interrupt: with IE set the card makes the Z80 run `CALL 0066h` at a frame end
+  by answering an opcode fetch with its own bytes, as the board's INT on /NMI would
+  (`firmware/vdpnmi`: on a TS1000, 2026-12-13, 120 NMIs in 120 frames, none breaking an
+  instruction, and HALT, IE-edge and IE-off right). `firmware/vdptest` tests the ports
+  from the Z80: on a ZX81
   (2026-12-12), 0 bad bytes in 9 passes of all 16K and the frame flag at the right
   rate, with a steady HDMI picture. That ZX81 turned out to be set for 50 Hz (MARGIN
   55, 50.2 frames a second on a listening card).
