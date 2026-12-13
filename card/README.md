@@ -241,7 +241,14 @@ shows WRX hi-res (Dungeon of Ymir, once OpenSpand's own settings are right for i
   frame interrupt: with IE set the card makes the Z80 run `CALL 0066h` at a frame end
   by answering an opcode fetch with its own bytes, as the board's INT on /NMI would
   (`firmware/vdpnmi`: on a TS1000, 2026-12-13, 120 NMIs in 120 frames, none breaking an
-  instruction, and HALT, IE-edge and IE-off right). `firmware/vdptest` tests the ports
+  instruction, and HALT, IE-edge and IE-off right). From hdmi-18 the board's ROM: put
+  Nachbaur's EPROM (Ea, or Ea and the printer EPROM Eb as 16K) on the microSD as
+  `custom.rom`, choose ROM CUSTOM, and the card serves it with the board's latch: IN
+  from FDh maps in the Sinclair ROM's character set at 1E00h, OUT to FDh the EPROM's
+  own code there (`firmware/vdprom`: on a TS1000, 2026-12-13, it boots to the K cursor
+  on HDMI, BASIC runs, and `RAND USR 7881`, `7804` and `7868` work). hdmi-18 also has
+  the VSYNC watchdog fix from `claude/card-vsync-watchdog`, as the TMS ROM reads the
+  keyboard and writes 3Fh every frame. `firmware/vdptest` tests the ports
   from the Z80: on a ZX81
   (2026-12-12), 0 bad bytes in 9 passes of all 16K and the frame flag at the right
   rate, with a steady HDMI picture. That ZX81 turned out to be set for 50 Hz (MARGIN

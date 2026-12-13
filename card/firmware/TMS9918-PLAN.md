@@ -256,7 +256,13 @@ copies the counts. No locks on the bus path.
    (`vdpnmi/README.md`, "Timing"). Lesson for phase 4 on: anything added to the fetch
    path is a timing change, and the model can't see it.
 4. **TMS ROM.** Serve Ea (and Eb) and the FDh latch. Boot it and run the
-   BASIC hooks (RAND USR 7804, 7868, 7881) and Nachbaur's software.
+   BASIC hooks (RAND USR 7804, 7868, 7881) and Nachbaur's software. Done but for
+   Nachbaur's software, 2026-12-13 (hdmi-18, `vdprom/`): the ROM is ROM CUSTOM from
+   the microSD (`custom.rom`), and the latch swaps the card's read map for 0000h..1FFFh
+   in the IN and OUT cycles, off the fetch path. In a Z80 model against the card's code
+   the ROM boots, takes one NMI a frame, runs BASIC and the three hooks; on a TS1000 the
+   same, with lower case through graphics mode as the ROM intends. Nachbaur's software
+   needs loading, which without the ZXpand ROM is phase 5.
 5. **Loading.** Merged ROM or card-side .P loading, whichever phase 0 picks.
 6. **README and notes.** As for earlier features: what was tried, on which machines,
    and when.

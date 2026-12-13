@@ -16,7 +16,7 @@ diff -ruN -x .git a/HRT.h b/HRT.h
  #endif // _HRT_H_
 diff -ruN -x .git a/HRT_impl.h b/HRT_impl.h
 --- a/HRT_impl.h	2026-12-11 04:50:33
-+++ b/HRT_impl.h	2026-12-11 14:35:28
++++ b/HRT_impl.h	2026-12-13 16:01:21
 @@ -22,6 +22,11 @@
  #include "HRT.h"
  #include "pio_video_code.h"
@@ -224,7 +224,16 @@ diff -ruN -x .git a/HRT_impl.h b/HRT_impl.h
              case (OPENSPAND_LO):
                  // zxpand buffer read
                  z80Data = latd;
-@@ -462,6 +594,7 @@
+@@ -456,12 +588,16 @@
+                     z80Data = PSG_readIO(psg0);
+                 }
+                 break;
++            case (0xFD): // OpenSpand Card: the TMS ROM's latch; the data bus stays the Z80's
++                vdp_rom_in_fd();
++                goto not_ours;
+             case (BEEPER_PORT):
+                 beepTs[beepHead] = timer_hw->timerawl;
+                 beepHead++;
                  z80Data = 0xFF;
                  break;
              default:
@@ -232,7 +241,7 @@ diff -ruN -x .git a/HRT_impl.h b/HRT_impl.h
                  wait_for_hi(Z80_IORQ);
                  wait_for_hi(Z80_RD);
                  return;
-@@ -470,6 +603,10 @@
+@@ -470,6 +606,10 @@
          wait_for_hi(Z80_IORQ);
          wait_for_hi(Z80_RD);
          set_data_in();
@@ -243,7 +252,7 @@ diff -ruN -x .git a/HRT_impl.h b/HRT_impl.h
      }
  }
  
-@@ -481,6 +618,7 @@
+@@ -481,6 +621,7 @@
      {   // ANY IO-write ends VSYNC and restarts lineCounter
          vsync_off();
          line_counter_restart();
@@ -251,7 +260,7 @@ diff -ruN -x .git a/HRT_impl.h b/HRT_impl.h
      }
      switch (z80Addr & 0xFF) // 8-bit addr lo
      {
-@@ -689,6 +827,14 @@
+@@ -689,8 +830,17 @@
                  multicore_doorbell_set_other_core(doorbell_psg_write);
              }
              break;
@@ -265,8 +274,11 @@ diff -ruN -x .git a/HRT_impl.h b/HRT_impl.h
 +            break;
          case (0xFD): // disable NMI generator
              NMI_generator = 0;
++            vdp_rom_out_fd(); // OpenSpand Card: and the TMS ROM's latch
              // Prepare for coming keyboard scan,
-@@ -703,13 +849,6 @@
+             // which can only occur if NMI is disabled.
+             key_joy_update();
+@@ -703,13 +853,6 @@
      }
      wait_for_hi(Z80_IORQ);
      wait_for_hi(Z80_WR);
@@ -687,8 +699,8 @@ diff -ruN -x .git a/config_impl.h b/config_impl.h
                      case 'V': // toggle video mode
 diff -ruN -x .git a/dvi_impl.h b/dvi_impl.h
 --- a/dvi_impl.h	1969-12-31 19:00:00
-+++ b/dvi_impl.h	2026-12-11 14:35:28
-@@ -0,0 +1,655 @@
++++ b/dvi_impl.h	2026-12-13 16:00:39
+@@ -0,0 +1,665 @@
 +/*
 +DVI out over HSTX for the OpenSpand Card v0.2, in place of upstream's composite video.
 +
@@ -815,6 +827,7 @@ diff -ruN -x .git a/dvi_impl.h b/dvi_impl.h
 +static volatile uint8_t dviShow = 0, dviDraw = 1, dviReady = 0xFF; // 0xFF: no new frame yet
 +static uint32_t dviRingTail;
 +static unsigned dviFrameBytes; // pixel bytes since the last frame mark
++static int dviDrawBorder = -1; // the border dviDraw was cleared to, if nothing is drawn since
 +
 +static void __not_in_flash_func(dvi_fb_clear)(uint8_t fb)
 +{
@@ -877,6 +890,13 @@ diff -ruN -x .git a/dvi_impl.h b/dvi_impl.h
 +            // length isn't a safe test: it measured 310 lines on a TS1000, not 262, and
 +            // a TS1500 failed a 300 to 320 window.
 +            unsigned bytes = dviFrameBytes;
++            // A program that reads the keyboard and then OUTs in a tight loop (a sound
++            // routine, say) ends tens of thousands of these a second. Clearing the
++            // 9,600-byte buffer for each one kept core 0 in this IRQ, loop() never fed
++            // the watchdog, and the card reset the computer. With nothing drawn since
++            // the buffer was last cleared to this border, there is nothing to do.
++            if (bytes == 0 && dviDrawBorder == borderInverter)
++                continue;
 +            dviFrameBytes = 0;
 +            int first = dviFrameFirst;
 +            dviFrameFirst = -1;
@@ -892,6 +912,7 @@ diff -ruN -x .git a/dvi_impl.h b/dvi_impl.h
 +            }
 +            if (bytes < DVI_FRAME_BYTES_MIN) {
 +                dvi_fb_clear(dviDraw);
++                dviDrawBorder = borderInverter;
 +                continue;
 +            }
 +            if (mode == dviSlot) {
@@ -928,6 +949,7 @@ diff -ruN -x .git a/dvi_impl.h b/dvi_impl.h
 +            dviDraw = next;
 +            restore_interrupts(irqs);
 +            dvi_fb_clear(next);
++            dviDrawBorder = borderInverter;
 +        } else {
 +            dviFrameBytes++;
 +            dvi_fb_put(v);
@@ -1404,7 +1426,7 @@ diff -ruN -x .git a/globals.h b/globals.h
  uint8_t zx81MemRfshRead(uint16_t);
 diff -ruN -x .git a/globals_impl.h b/globals_impl.h
 --- a/globals_impl.h	2026-12-11 04:50:33
-+++ b/globals_impl.h	2026-12-11 14:35:28
++++ b/globals_impl.h	2026-12-13 16:01:21
 @@ -27,6 +27,7 @@
  #include "roms.h"
  #include "Wire.h"
@@ -1431,7 +1453,15 @@ diff -ruN -x .git a/globals_impl.h b/globals_impl.h
  uint8_t eepromZxpand[256];
  pico_fatfs_spi_config_t openspand_fatfs_spi_config = {
      spi1,
-@@ -565,6 +572,36 @@
+@@ -352,6 +359,7 @@
+         memcpy(baseRom, zxRoms[romUsed][ROM_BAS], romSize);
+         memcpy(overlayRom, zxRoms[romUsed][ROM_OVL], romSize);
+         memcpy(v649Rom, zx81Rom, 8192);
++        vdp_rom_latch_build(); // OpenSpand Card: the TMS ROM's latch, from overlayRom
+     }
+ 
+     overlay_rom_set();
+@@ -565,6 +573,36 @@
              memBlockMirrorMask[7] = 8191;
              break;
      }
@@ -1468,7 +1498,7 @@ diff -ruN -x .git a/globals_impl.h b/globals_impl.h
  }
  
  void gfx_mode_set(uint8_t wantedMode)
-@@ -629,6 +666,15 @@
+@@ -629,6 +667,15 @@
      {   // default to the 649 ROM if invalid value
          refreshFrom649Rom = 1;
      }
@@ -1484,7 +1514,7 @@ diff -ruN -x .git a/globals_impl.h b/globals_impl.h
      rom_ram_set(true, romUsed, ramLowSize, ramSize);
      gfx_mode_set(gfxMode);
      joy_mode_set(joyMode);
-@@ -1292,6 +1338,7 @@
+@@ -1292,6 +1339,7 @@
      }
      else
      {
@@ -1492,7 +1522,7 @@ diff -ruN -x .git a/globals_impl.h b/globals_impl.h
          if (*p == '$')
          {
              uart_init(zxSerialUart, 38400);
-@@ -1302,6 +1349,7 @@
+@@ -1302,6 +1350,7 @@
              ret = 0x40;
              sb = 0;
          }
@@ -2570,8 +2600,8 @@ diff -ruN -x .git a/src/rom/zx81rom_config.h b/src/rom/zx81rom_config.h
    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
 diff -ruN -x .git a/tms9918.h b/tms9918.h
 --- a/tms9918.h	1969-12-31 19:00:00
-+++ b/tms9918.h	2026-12-12 10:12:38
-@@ -0,0 +1,83 @@
++++ b/tms9918.h	2026-12-13 16:01:21
+@@ -0,0 +1,88 @@
 +/*
 +TMS9918A VDP for the OpenSpand Card: the board John Oliger designed for the ZX81 and
 +TS1000 (SyncWare News v2 n1, 1984), with Fred Nachbaur's 1986 ROM and software.
@@ -2654,11 +2684,16 @@ diff -ruN -x .git a/tms9918.h b/tms9918.h
 +
 +void vdp_reset(void);
 +
++// The TMS ROM's latch, as on the board: IN from port FDh maps the EPROM with the Sinclair
++// ROM's 1E00h..1FFFh (its character set) at 0000h..1FFFh, OUT to FDh the whole EPROM.
++// Only with option 9 and ROM CUSTOM, which holds the EPROM (Ea, or Ea and Eb as 16K).
++void vdp_rom_latch_build(void);
++
 +#endif // _TMS9918_H_
 diff -ruN -x .git a/tms9918_impl.h b/tms9918_impl.h
 --- a/tms9918_impl.h	1969-12-31 19:00:00
-+++ b/tms9918_impl.h	2026-12-12 10:12:38
-@@ -0,0 +1,334 @@
++++ b/tms9918_impl.h	2026-12-13 16:01:29
+@@ -0,0 +1,369 @@
 +/*
 +TMS9918A VDP for the OpenSpand Card: the bus side, run by core 1 (see tms9918.h).
 +
@@ -2712,6 +2747,41 @@ diff -ruN -x .git a/tms9918_impl.h b/tms9918_impl.h
 +// The byte for a fetch is worked out first, perhaps more than once while the address
 +// settles (vdp_m1_byte), and only once the cycle is certain does anything change
 +// (vdp_m1_done). Operand reads (vdp_read) come in order, each once.
++
++// The EPROM with the Sinclair ROM's 1E00h..1FFFh, and the 8K it stands in for while
++// latched (NULL while not). Built by rom_ram_set() whenever it loads a ROM.
++static uint8_t vdpRomLatched[8192];
++static uint8_t *vdpRomWhole;
++
++void vdp_rom_latch_build(void)
++{
++    memcpy(vdpRomLatched, overlayRom, 0x1E00);
++    memcpy(vdpRomLatched + 0x1E00, zx81Rom + 0x1E00, 0x200);
++    vdpRomWhole = NULL;
++}
++
++// Core 1, in the IN and OUT cycles to FDh; the card leaves the data bus alone in both.
++// 8000h..9FFFh may mirror the ROM (memRead[4]), and follows it.
++static inline void __attribute__((always_inline)) vdp_rom_in_fd(void)
++{
++    if (vdpEnabled && romUsed == ROM_CUSTOM && memRead[0] != vdpRomLatched) {
++        vdpRomWhole = memRead[0];
++        if (memRead[4] == vdpRomWhole)
++            memRead[4] = vdpRomLatched;
++        memRead[0] = vdpRomLatched;
++    }
++}
++
++static inline void __attribute__((always_inline)) vdp_rom_out_fd(void)
++{
++    if (vdpRomWhole != NULL) {
++        if (memRead[0] == vdpRomLatched)
++            memRead[0] = vdpRomWhole;
++        if (memRead[4] == vdpRomLatched)
++            memRead[4] = vdpRomWhole;
++        vdpRomWhole = NULL;
++    }
++}
 +
 +#ifndef VDP_SERVES
 +#define VDP_SERVES(a)   (memDrive[(a) >> 13] != 0)  // the card answers reads there

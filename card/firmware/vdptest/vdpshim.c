@@ -8,6 +8,7 @@ from the patched OpenSpand_SW, as a shared library, so test_vdptest.py and
 #define __force_inline static inline
 #define __not_in_flash_func(f) f
 #define VDP_SERVES(a) ((a) < 0x8000)    // the card's ROM and RAM, as in a TS1000
+#include "cardstubs.h"
 #include "tms9918_impl.h"
 #include "tms9918_render.h"
 
@@ -33,6 +34,9 @@ int shim_in(int port)
         return vdpRenderUs;
     case VDP_RENDER_LATE:
         return vdpRenderLate;
+    case 0xFD:      // the TMS ROM's latch: the bus is left alone
+        vdp_rom_in_fd();
+        return -1;
     }
     return -1;      // not the VDP's
 }
@@ -42,10 +46,26 @@ void shim_out(int port, int value)
     switch (port & 0xFF) {
     case VDP_DATA: vdp_data_write((uint8_t)value); break;
     case VDP_CTRL: vdp_ctrl_write((uint8_t)value); break;
+    case 0xFD: vdp_rom_out_fd(); break;
     }
 }
 
 uint8_t *shim_vram(void) { return vdp.vram; }
+int shim_reg(int n) { return vdp.reg[n & 7]; }
+
+// ROM CUSTOM as rom_ram_set() and overlay_rom_set() set it up, with no RAM at 2000h and
+// no mirror at 8000h: rom is 8K (Ea) or 16K (Ea and Eb), sinclair the ZX81 ROM.
+void shim_rom_load(const uint8_t *rom, int size, const uint8_t *sinclair)
+{
+    memcpy(overlayRom, rom, size);
+    memcpy(zx81Rom, sinclair, 8192);
+    memRead[0] = overlayRom;
+    memRead[1] = size == 16384 ? &overlayRom[8192] : overlayRom;
+    vdp_rom_latch_build();
+}
+
+// The byte the card serves at a, below 4000h.
+int shim_rom_byte(int a) { return memRead[(a >> 13) & 1][a & 8191]; }
 
 // Core 0's part of one frame: draw all 192 lines into pix (256 x 192 colour numbers),
 // then end the frame.
