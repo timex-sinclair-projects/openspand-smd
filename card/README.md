@@ -298,7 +298,12 @@ The DVI code is in `dvi_impl.h` ([issue 12](https://github.com/timex-sinclair-pr
   with a register write rather than `irq_set_pending`. A frame only
   counts if it held at least 256 pixel bytes: in
   FAST mode the ROM still starts and ends VSYNC for each keyboard scan, and the empty
-  frames between would otherwise flash. (A test on frame length failed on a TS1500.) After six output frames (100 ms) with
+  frames between would otherwise flash. (A test on frame length failed on a TS1500.)
+  Such a frame only clears the buffer if something was drawn in it since its last
+  clear. A program that reads the keyboard and OUTs in a tight loop, as sound routines
+  do, ends tens of thousands of them a second, and clearing 9,600 bytes for each kept
+  core 0 busy until the watchdog reset the card and with it the computer (TS1000,
+  2026-12-13; `firmware/vsynctest`). After six output frames (100 ms) with
   no new ZX81 frame, as in FAST mode, the output goes black, as a TV does with no
   picture. Shorter gaps, such as the ROM's pause when a line is entered in SLOW mode,
   hold the last frame. HSTX's own 1-bit mode was tried first in

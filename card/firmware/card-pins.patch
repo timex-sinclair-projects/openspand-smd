@@ -550,8 +550,8 @@ diff -ruN a/config_impl.h b/config_impl.h
                      case 'A': // toggle audio mode AY/YM
 diff -ruN a/dvi_impl.h b/dvi_impl.h
 --- a/dvi_impl.h	1969-12-31 19:00:00
-+++ b/dvi_impl.h	2026-12-11 14:35:28
-@@ -0,0 +1,593 @@
++++ b/dvi_impl.h	2026-12-13 10:07:00
+@@ -0,0 +1,603 @@
 +/*
 +DVI out over HSTX for the OpenSpand Card v0.2, in place of upstream's composite video.
 +
@@ -672,6 +672,7 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +static volatile uint8_t dviShow = 0, dviDraw = 1, dviReady = 0xFF; // 0xFF: no new frame yet
 +static uint32_t dviRingTail;
 +static unsigned dviFrameBytes; // pixel bytes since the last frame mark
++static int dviDrawBorder = -1; // the border dviDraw was cleared to, if nothing is drawn since
 +
 +static void __not_in_flash_func(dvi_fb_clear)(uint8_t fb)
 +{
@@ -734,6 +735,13 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +            // length isn't a safe test: it measured 310 lines on a TS1000, not 262, and
 +            // a TS1500 failed a 300 to 320 window.
 +            unsigned bytes = dviFrameBytes;
++            // A program that reads the keyboard and then OUTs in a tight loop (a sound
++            // routine, say) ends tens of thousands of these a second. Clearing the
++            // 9,600-byte buffer for each one kept core 0 in this IRQ, loop() never fed
++            // the watchdog, and the card reset the computer. With nothing drawn since
++            // the buffer was last cleared to this border, there is nothing to do.
++            if (bytes == 0 && dviDrawBorder == borderInverter)
++                continue;
 +            dviFrameBytes = 0;
 +            int first = dviFrameFirst;
 +            dviFrameFirst = -1;
@@ -749,6 +757,7 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +            }
 +            if (bytes < DVI_FRAME_BYTES_MIN) {
 +                dvi_fb_clear(dviDraw);
++                dviDrawBorder = borderInverter;
 +                continue;
 +            }
 +            if (mode == dviSlot) {
@@ -785,6 +794,7 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +            dviDraw = next;
 +            restore_interrupts(irqs);
 +            dvi_fb_clear(next);
++            dviDrawBorder = borderInverter;
 +        } else {
 +            dviFrameBytes++;
 +            dvi_fb_put(v);
