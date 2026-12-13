@@ -246,7 +246,10 @@ shows WRX hi-res (Dungeon of Ymir, once OpenSpand's own settings are right for i
   `custom.rom`, choose ROM CUSTOM, and the card serves it with the board's latch: IN
   from FDh maps in the Sinclair ROM's character set at 1E00h, OUT to FDh the EPROM's
   own code there (`firmware/vdprom`: on a TS1000, 2026-12-13, it boots to the K cursor
-  on HDMI, BASIC runs, and `RAND USR 7881`, `7804` and `7868` work). hdmi-18 also has
+  on HDMI, BASIC runs, and `RAND USR 7881`, `7804` and `7868` work). Built with
+  `firmware/vdprom/make_tmsrom.py`, the ROM also has `LOAD "NAME"` from the microSD,
+  through a small loader in the printer EPROM's empty space (on that TS1000, Nachbaur's
+  PX-DEMO loads and runs). hdmi-18 also has
   the VSYNC watchdog fix from `claude/card-vsync-watchdog`, as the TMS ROM reads the
   keyboard and writes 3Fh every frame. `firmware/vdptest` tests the ports
   from the Z80: on a ZX81

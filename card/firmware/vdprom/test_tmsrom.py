@@ -5,11 +5,17 @@ and FDh latch, every opcode fetch through the card's NMI injection, and the VDP'
 frames and renderer. Then type a line of BASIC on the keyboard and look at the picture.
 
     cc -O2 -shared -fPIC -I <OpenSpand_SW> -o ../vdptest/vdpshim.so ../vdptest/vdpshim.c
-    python3 test_tmsrom.py <OpenSpand_SW> <Ea.bin> [<Eb.bin>]
+    python3 test_tmsrom.py <OpenSpand_SW> <Ea.bin> [<Eb.bin>] [--load <dir> <NAME>...]
 
-Writes tmsrom-boot.png and tmsrom-typed.png (the 256 x 192 TMS picture, unbordered).
-The ROMs are not in this repository: they come from the user's own EPROM dumps.
+The ROM is built as make_tmsrom.py builds custom.rom, with LOAD from the microSD. With
+--load, the card's file API on ports 07h and 17h is stood in for by a model serving the
+.P files in <dir> (the card's side is the ZXpand code from upstream, unchanged), and
+each NAME is LOADed from BASIC and run for a while.
+
+Writes tmsrom-*.png (the 256 x 192 TMS picture, unbordered). The ROMs are not in this
+repository: they come from the user's own EPROM dumps.
 """
+import argparse
 import ctypes
 import os
 import re
@@ -18,6 +24,8 @@ import sys
 import zlib
 
 import z80
+
+import make_tmsrom
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 T_VDP = 3250000 / 60        # Z80 T-states in one of the card's frames
@@ -68,7 +76,7 @@ class Computer:
         sbuf = ctypes.create_string_buffer(sinclair, 8192)
         vdp.shim_rom_load(buf, len(rom), sbuf)
         m = self.m = z80.Z80Machine()
-        m.set_memory_block(0x4000, bytes(0x4000))
+        m.set_memory_block(0x4000, bytes(0x8000))      # the card's RAM, 16-48K
         self.pressed = set()
         self.step = {'fetches': 1, 'first': True, 'kind': 'hl'}
         self.fd_in = self.fd_out = 0
@@ -88,7 +96,7 @@ class Computer:
     def real(self, a):
         if a < 0x4000:
             return self.vdp.shim_rom_byte(a)
-        if a >= 0x8000:
+        if a >= 0xC000:
             return 0xFF                     # nothing there in this model
         return self.m.memory[a]
 
@@ -106,7 +114,15 @@ class Computer:
             return served
         return self.vdp.shim_read(a, real)
 
+    files = None            # a folder of .P files: the card's file API, modelled
+
     def on_in(self, port):
+        if self.files is not None and port & 0xFF == 0x17:
+            return 0x00                     # never busy
+        if self.files is not None and port & 0xFF == 0x07:
+            v = self.zx_out[0] if self.zx_out else 0xFF
+            self.zx_out = self.zx_out[1:]
+            return v
         if port & 0xFF == 0xFE:
             v = 0x1F
             for name in self.pressed:
@@ -120,9 +136,40 @@ class Computer:
         return 0xFF if v < 0 else v
 
     def on_out(self, port, v):
+        if self.files is not None and port & 0xFF == 0x07:
+            self.zx_cmd(port >> 8, v)
+            return
         if port & 0xFF == 0xFD:
             self.fd_out += 1
         self.vdp.shim_out(port, v)
+
+    def zx_cmd(self, hi, v):
+        if hi == 0x00:                      # PRT0: FFh starts writing the buffer
+            self.zx_buf = []
+        elif hi == 0x40:                    # PRT2: a byte into it
+            self.zx_buf.append(v)
+        elif hi == 0x80 and v == 0x00:      # PRT4 0: open to read
+            name = ''.join(zx81_char(c & 0x3F) for c in self.zx_buf[:self.zx_buf.index(0)])
+            path = os.path.join(self.files, name + '.p')
+            if not os.path.exists(path):
+                self.zx_out = [0x44]        # FatFs "no file", as the card reports it
+                return
+            self.zx_file = open(path, 'rb').read()
+            self.zx_pos = 0
+            n = len(self.zx_file)
+            info = bytes(6) + bytes([n & 0xFF, n >> 8 & 0xFF, n >> 16 & 0xFF, 0])
+            self.zx_out = [0x40] + list(info)
+            self.loaded.append(name)
+        elif hi == 0x80 and v == 0x80:      # PRT4 80h: close; what the loader wrote
+            self.zx_out = [0x40]
+            self.at_close = bytes(self.m.memory[0x4009:0x4009 + len(self.zx_file)])
+        elif hi == 0xA0:                    # PRT5 n: read n bytes (0: 256)
+            n = v or 256
+            d = self.zx_file[self.zx_pos:self.zx_pos + n]
+            self.zx_pos += n
+            self.zx_out = [0x40] + list(d) + [0] * (n - len(d))
+        else:
+            raise RuntimeError('file API: %02X07h <- %02Xh not modelled' % (hi, v))
 
     def run_frames(self, n):
         m = self.m
@@ -170,15 +217,16 @@ def zx81_char(c):
 
 
 def main():
-    if len(sys.argv) not in (3, 4):
-        sys.exit(__doc__)
-    sw = sys.argv[1]
-    rom = open(sys.argv[2], 'rb').read()
-    assert len(rom) == 8192
-    if len(sys.argv) == 4:
-        eb = open(sys.argv[3], 'rb').read()
-        assert len(eb) == 8192
-        rom += eb
+    ap = argparse.ArgumentParser()
+    ap.add_argument('sw')
+    ap.add_argument('ea')
+    ap.add_argument('eb', nargs='?')
+    ap.add_argument('--load', nargs='+', metavar=('DIR', 'NAME'))
+    ap.add_argument('--run', type=int, default=0, metavar='FRAMES',
+                    help='then GOTO 1 (keeping the variables) for this many frames')
+    a = ap.parse_args()
+    sw = a.sw
+    rom, _ = make_tmsrom.build(open(a.ea, 'rb').read(), open(a.eb, 'rb').read() if a.eb else None)
     vdp = ctypes.CDLL(os.environ.get('VDPSHIM') or os.path.join(HERE, '..', 'vdptest', 'vdpshim.so'))
     vdp.shim_vram.restype = ctypes.POINTER(ctypes.c_uint8)
     c = Computer(vdp, rom, sinclair_rom(sw))
@@ -246,6 +294,51 @@ def main():
             print('  |' + line + '|')
         png(os.path.join(HERE, 'tmsrom-hooks.png'), c.pix, vdp)
         report('report 0/0 after the hooks', text[23].startswith('0/0'))
+
+    if err is None and a.load:
+        for name in a.load[1:]:
+            c = Computer(vdp, rom, sinclair_rom(sw))     # a fresh boot for each
+            vram = c.vdp.shim_vram()
+            c.run_frames(240)
+            c.files = a.load[0]
+            c.loaded = []
+            c.type(['J', ('SHIFT', 'P')] + [('SHIFT', 'J') if ch == '-' else ch for ch in name]
+                   + [('SHIFT', 'P'), 'NEWLINE'])
+            try:
+                c.run_frames(600)
+                err = None
+            except RuntimeError as e:
+                err = str(e)
+            v = bytes(vram[i] for i in range(0x4000))
+            text = c.name_table_text(v)
+            for line in text:
+                print('  |' + line + '|')
+            path = os.path.join(c.files, name + '.p')
+            if not os.path.exists(path):
+                report('LOAD "%s", no such file: report %s' % (name, text[23].strip()),
+                       err is None and '/' in text[23] and not text[23].startswith('0/'))
+                continue
+            data = open(path, 'rb').read()
+            same = getattr(c, 'at_close', None) == data
+            c.at_close = None
+            png(os.path.join(HERE, 'tmsrom-%s.png' % name.lower()), c.pix, vdp)
+            report('LOAD "%s": %d bytes, the program as in the file%s'
+                   % (name, len(data), '' if err is None else ': ' + err),
+                   err is None and name in c.loaded and same)
+            if err is None and a.run:
+                c.type(['G', '1', 'NEWLINE'])
+                try:
+                    c.run_frames(a.run)
+                    err = None
+                except RuntimeError as e:
+                    err = str(e)
+                v = bytes(vram[i] for i in range(0x4000))
+                for line in c.name_table_text(v):
+                    print('  |' + line + '|')
+                print('  regs:', ' '.join('%02X' % c.vdp_reg(i) for i in range(8)), ' PC %04Xh' % c.m.pc)
+                png(os.path.join(HERE, 'tmsrom-%s-run.png' % name.lower()), c.pix, vdp)
+                report('GOTO 1 in "%s" for %d frames%s' % (name, a.run, '' if err is None else ': ' + err),
+                       err is None)
     sys.exit(0 if ok else 1)
 
 

@@ -263,7 +263,13 @@ copies the counts. No locks on the bus path.
    the ROM boots, takes one NMI a frame, runs BASIC and the three hooks; on a TS1000 the
    same, with lower case through graphics mode as the ROM intends. Nachbaur's software
    needs loading, which without the ZXpand ROM is phase 5.
-5. **Loading.** Merged ROM or card-side .P loading, whichever phase 0 picks.
+5. **Loading.** Merged ROM or card-side .P loading, whichever phase 0 picks. Done,
+   2026-12-13, by neither: a 106-byte loader in Eb's empty space (`vdprom/tmsload.asm`)
+   that Ea's LOAD jumps to, using OpenSpand's ZXpand file API as the ZXpand ROM does.
+   `vdprom/make_tmsrom.py` builds `custom.rom` from the EPROM dumps; no firmware change.
+   A merge would have meant moving seven of the ZXpand ROM's 21 patches that collide
+   with Ea's. In the model all of Nachbaur's programs load; on a TS1000 PX-DEMO loads
+   and runs. Only LOAD: no SAVE or catalogue.
 6. **README and notes.** As for earlier features: what was tried, on which machines,
    and when.
 
