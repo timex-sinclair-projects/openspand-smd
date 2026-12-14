@@ -98,6 +98,8 @@ class Computer:
             return self.vdp.shim_rom_byte(a)
         if a >= 0xC000:
             return 0xFF                     # nothing there in this model
+        if a >= 0x8000 and self.ram16:
+            return self.vdp.shim_rom_byte(a & 0x1FFF)   # 16K: ROM copies, writes lost
         return self.m.memory[a]
 
     def on_read(self, a):
@@ -115,6 +117,7 @@ class Computer:
         return self.vdp.shim_read(a, real)
 
     files = None            # a folder of .P files: the card's file API, modelled
+    ram16 = False           # 16K of RAM (4000h..7FFFh), not 16-48K
 
     def on_in(self, port):
         if self.files is not None and port & 0xFF == 0x17:
@@ -222,9 +225,12 @@ def main():
     ap.add_argument('ea')
     ap.add_argument('eb', nargs='?')
     ap.add_argument('--load', nargs='+', metavar=('DIR', 'NAME'))
+    ap.add_argument('--16k', dest='ram16', action='store_true',
+                    help='16K of RAM: a file that won\'t fit below RAMTOP must give report 4')
     ap.add_argument('--run', type=int, default=0, metavar='FRAMES',
                     help='then GOTO 1 (keeping the variables) for this many frames')
     a = ap.parse_args()
+    Computer.ram16 = a.ram16
     sw = a.sw
     rom, _ = make_tmsrom.build(open(a.ea, 'rb').read(), open(a.eb, 'rb').read() if a.eb else None)
     vdp = ctypes.CDLL(os.environ.get('VDPSHIM') or os.path.join(HERE, '..', 'vdptest', 'vdpshim.so'))
@@ -314,6 +320,10 @@ def main():
             for line in text:
                 print('  |' + line + '|')
             path = os.path.join(c.files, name + '.p')
+            if a.ram16 and os.path.exists(path) and 0x4009 + os.path.getsize(path) > 0x8000:
+                report('LOAD "%s", too big for 16K: report %s' % (name, text[23].strip()),
+                       err is None and text[23].strip().startswith('4/'))
+                continue
             if not os.path.exists(path):
                 report('LOAD "%s", no such file: report %s' % (name, text[23].strip()),
                        err is None and '/' in text[23] and not text[23].startswith('0/'))

@@ -38,13 +38,16 @@ The ROM's own commands, from BASIC:
 ## Loading
 
 There is no ZXpand ROM in this setup, so `make_tmsrom.py` adds a loader of its own.
-`tmsload.asm` (106 bytes) goes into Eb's empty space at 3800h, and Ea's LOAD jumps there
+`tmsload.asm` (131 bytes) goes into Eb's empty space at 3800h, and Ea's LOAD jumps there
 at 0343h, just after the ROM has read the name. The loader asks the card for the file
 through OpenSpand's ZXpand file API on port 07h, as the ZXpand ROM does, reads it into
 4009h onwards, and ends as a tape LOAD does. The firmware is unchanged.
 
 So `LOAD "NAME"` loads `NAME.P` from the microSD. A missing file gives a report (4/0)
-as with the ZXpand ROM. There is no SAVE, no `LOAD ""`, and no catalogue.
+as with the ZXpand ROM. A file that wouldn't fit below RAMTOP also gives report 4/0,
+before anything is read, and the program in memory stays (from 2026-12-14). Before,
+JB-DEMO's 22K in 16K of RAM ran on past 7FFFh into nothing, and the half-loaded program
+gave a black screen. There is no SAVE, no `LOAD ""`, and no catalogue.
 
 Nachbaur's TI Video Software, from the .P files:
 
@@ -81,7 +84,7 @@ screen, with no stray sprites. With hdmi-18 it froze after the title.
 
 ```bash
 cc -O2 -shared -fPIC -I <OpenSpand_SW> -o ../vdptest/vdpshim.so ../vdptest/vdpshim.c
-python3 test_tmsrom.py <OpenSpand_SW> <Ea.bin> [<Eb.bin>] [--load <dir> NAME...] [--run FRAMES]
+python3 test_tmsrom.py <OpenSpand_SW> <Ea.bin> [<Eb.bin>] [--load <dir> NAME...] [--run FRAMES] [--16k]
 ```
 
 This boots the ROM in a Z80 model (pip `z80`) against the card's own code. Memory reads
@@ -98,5 +101,7 @@ injection, and frames through its renderer. It then types on a modelled keyboard
   programs load byte for byte, JB-DEMO's 22K included. PX-DEMO and JB-CORE start and
   show their first questions, and a missing name gives report 4/0. The model stands in
   for the card's side of the file API, which is upstream's ZXpand code, unchanged.
+  With `--16k` there is RAM only to 7FFFh, and a program too big for it (JB-DEMO) must
+  give report 4/0; the others still load byte for byte.
 
 It writes the pictures as `tmsrom-*.png`.

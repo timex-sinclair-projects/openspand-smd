@@ -30,6 +30,16 @@ skip:   in a,(c)
         in e,(c)
         in d,(c)
         ld hl,4009h             ; a .P file starts at VERSN
+        add hl,de               ; where it would end
+        jr c,big
+        push de
+        ex de,hl
+        ld hl,(4004h)           ; RAMTOP: in 16K, JB-DEMO's 22K would run on past 7FFFh
+        and a                   ; into nothing, then start half loaded
+        sbc hl,de
+        pop de
+        jr c,big
+        ld hl,4009h
 blocks: ld a,d
         or a
         jr z,rest
@@ -66,6 +76,12 @@ wait:   in a,(17h)
         ld (4018h),hl
         ld l,a
         jp 0058h
+
+big:    ld a,80h                ; too big: close it, then report 4 (out of memory)
+        ld b,a
+        call cmd
+        rst 08h
+        defb 03h
 
 noname: rst 08h                 ; report F: no name
         defb 0Eh
