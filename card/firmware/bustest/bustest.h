@@ -181,11 +181,16 @@ enum {
     BT_TRIG_RAM = 8,     // an opcode fetch at 4000h..BFFFh
     BT_TRIG_MANUAL = 16, // the console's 'trig'
     BT_TRIG_STALL = 32,  // no frame for a while (main.c)
+    BT_TRIG_ADDR = 64,   // an opcode fetch at addr (the console's 'at')
+    BT_TRIG_WRITE = 128, // a write to addr: of data, if data is below 100h
+    BT_TRIG_READ = 256,  // a memory read (not a fetch) at addr: of data, likewise
 };
 typedef struct {
     volatile uint32_t mask;
     volatile uint32_t fired;
     volatile uint32_t detail[4]; // frame, interrupt number in it, and two more
+    volatile uint32_t addr;      // BT_TRIG_ADDR's and BT_TRIG_WRITE's address; above FFFFh, none
+    volatile uint32_t data;      // BT_TRIG_WRITE's byte; above FFh, any
 } bt_trigger_t;
 extern bt_trigger_t bt_trigger;
 void bt_sniffer(void);

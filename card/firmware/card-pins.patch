@@ -1,4 +1,4 @@
-diff -ruN a/HRT.h b/HRT.h
+diff -ruN -x .git a/HRT.h b/HRT.h
 --- a/HRT.h	2026-12-11 04:50:33
 +++ b/HRT.h	2026-12-11 14:35:28
 @@ -48,11 +48,10 @@
@@ -14,9 +14,9 @@ diff -ruN a/HRT.h b/HRT.h
 -__force_inline void iorq_m1(void);
  
  #endif // _HRT_H_
-diff -ruN a/HRT_impl.h b/HRT_impl.h
+diff -ruN -x .git a/HRT_impl.h b/HRT_impl.h
 --- a/HRT_impl.h	2026-12-11 04:50:33
-+++ b/HRT_impl.h	2026-12-11 14:35:28
++++ b/HRT_impl.h	2026-12-13 16:01:21
 @@ -22,6 +22,11 @@
  #include "HRT.h"
  #include "pio_video_code.h"
@@ -56,7 +56,7 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
  __force_inline  void set_data_out(uint8_t data)
  {
      gpio_put_masked(0xFF, data);
-@@ -90,16 +109,63 @@
+@@ -90,16 +109,88 @@
      while (gpio_get(pin));
  }
  
@@ -78,10 +78,21 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
 +    uint32_t pins = gpio_get_all_lo();
 +    uint32_t again;
 +    uint32_t drive;
++    // OpenSpand Card: the TMS9918A's NMI may answer this fetch with bytes of its own
++    // (tms9918_impl.h). One test of a flag when it can't.
++    const bool vdpArmed = vdp_m1_armed();
++    uint8_t vdpReal = 0;
++    uint32_t vdpServed = 0;
 +    for (;;)
 +    {
 +        z80Addr = z80_addr_from(pins);
 +        z80OpCode = z80_opcode_at(z80Addr);
++        if (__builtin_expect(vdpArmed, 0))
++        {
++            vdpReal = z80OpCode;
++            vdpServed = vdp_m1_byte(z80Addr, z80OpCode);
++            z80OpCode = (uint8_t)vdpServed;
++        }
 +        drive = memDrive[z80Addr >> 13];    // none where a TS1500's own RAM answers
 +        __asm__ volatile ("" : "+r" (drive));   // look it up here, not after MREQ falls
 +        gpio_put_masked(0xFF, z80OpCode);
@@ -120,13 +131,27 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
 +    {
 +        z80Addr = z80_addr_from(again);
 +        z80OpCode = z80_opcode_at(z80Addr);
++        if (__builtin_expect(vdpArmed, 0))
++        {
++            vdpReal = z80OpCode;
++            vdpServed = vdp_m1_byte(z80Addr, z80OpCode);
++            z80OpCode = (uint8_t)vdpServed;
++        }
 +        gpio_put_masked(0xFF, z80OpCode);
 +        gpio_set_dir_masked(0xFF, memDrive[z80Addr >> 13]);
++    }
++    if (__builtin_expect(vdpArmed, 0))
++    {
++        vdp_m1_done(z80Addr, vdpServed, vdpReal);
++    }
++    else
++    {
++        vdp_m1_note(z80Addr, z80OpCode);
 +    }
      // Should video data be serialised or not?
      // Needed for PIO video generation, ZX81 ULA does its own thing.
      if ((z80Addr > executeMax) && ((z80OpCode & 64) == 0) && (gpio_get(Z80_HALT) == 1))
-@@ -118,6 +184,7 @@
+@@ -118,6 +209,7 @@
              );
              pixel_data_push((z80OpCode & 128) ? z80Data : (z80Data ^ 255));
              set_data_out(z80Data);
@@ -134,7 +159,7 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
              wait_for_hi(Z80_MREQ);
              wait_for_hi(Z80_RFSH);
              set_data_in();
-@@ -127,6 +194,7 @@
+@@ -127,6 +219,7 @@
              z80Data = videoInverter ^ zx81MemRfshRead(z80Addr);
              pixel_data_push((z80OpCode & 128) ? z80Data : (z80Data ^ 255));
              set_data_out(z80Data);
@@ -142,17 +167,92 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
              wait_for_hi(Z80_MREQ);
              wait_for_hi(Z80_RFSH);
              set_data_in();
-@@ -149,7 +217,8 @@
+@@ -149,7 +242,17 @@
  {   // memory read
      uint16_t z80Addr = z80_addr_get();
      uint8_t z80Data = zx81MemRead(z80Addr);
 -    set_data_out(z80Data);
++    const bool vdpInjecting = vdpInj != VDP_INJ_IDLE;
++    if (__builtin_expect(vdpInjecting, 0))
++    {   // OpenSpand Card: the TMS9918A's NMI (tms9918_impl.h)
++        z80Data = vdp_read(z80Addr, z80Data);
++    }
 +    gpio_put_masked(0xFF, z80Data);
 +    gpio_set_dir_out_masked(memDrive[z80Addr >> 13]);   // none where a TS1500's own RAM answers
++    if (__builtin_expect(vdpInjecting, 0))
++    {   // with the byte on the bus: the next fetch's flags, should the injection be over
++        vdp_read_done();
++    }
      wait_for_hi(Z80_MREQ);
      wait_for_hi(Z80_RD);
      set_data_in();
-@@ -481,6 +550,7 @@
+@@ -419,8 +522,37 @@
+     }
+     else
+     {
++        // OpenSpand Card: the TMS9918A. The byte is ready before the cycle; the read's
++        // side effects wait until it is over.
++        uint8_t vdpRead = 0;
++        uint32_t vdpF = 0, vdpC = 0, vdp5 = 0;
+         switch (z80Addr & 0xFF) // 8-bit addr lo
+         {
++            case (VDP_DATA):
++                if (!vdpEnabled)
++                    goto not_ours;
++                z80Data = vdp_data_read();
++                vdpRead = 1;
++                break;
++            case (VDP_CTRL):
++                if (!vdpEnabled)
++                    goto not_ours;
++                vdpF = vdpFrames;
++                vdpC = vdpCollisions;
++                vdp5 = vdpFifth;
++                z80Data = vdp_status(vdpF, vdpC, vdp5);
++                vdpRead = 2;
++                break;
++            case (VDP_RENDER_US):
++                if (!vdpEnabled)
++                    goto not_ours;
++                z80Data = vdpRenderUs;
++                break;
++            case (VDP_RENDER_LATE):
++                if (!vdpEnabled)
++                    goto not_ours;
++                z80Data = vdpRenderLate;
++                break;
+             case (OPENSPAND_LO):
+                 // zxpand buffer read
+                 z80Data = latd;
+@@ -456,12 +588,16 @@
+                     z80Data = PSG_readIO(psg0);
+                 }
+                 break;
++            case (0xFD): // OpenSpand Card: the TMS ROM's latch; the data bus stays the Z80's
++                vdp_rom_in_fd();
++                goto not_ours;
+             case (BEEPER_PORT):
+                 beepTs[beepHead] = timer_hw->timerawl;
+                 beepHead++;
+                 z80Data = 0xFF;
+                 break;
+             default:
++            not_ours:
+                 wait_for_hi(Z80_IORQ);
+                 wait_for_hi(Z80_RD);
+                 return;
+@@ -470,6 +606,10 @@
+         wait_for_hi(Z80_IORQ);
+         wait_for_hi(Z80_RD);
+         set_data_in();
++        if (vdpRead == 1)
++            vdp_data_read_done();
++        else if (vdpRead == 2)
++            vdp_status_read_done(vdpF, vdpC, vdp5);
+     }
+ }
+ 
+@@ -481,6 +621,7 @@
      {   // ANY IO-write ends VSYNC and restarts lineCounter
          vsync_off();
          line_counter_restart();
@@ -160,7 +260,25 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
      }
      switch (z80Addr & 0xFF) // 8-bit addr lo
      {
-@@ -703,13 +773,6 @@
+@@ -689,8 +830,17 @@
+                 multicore_doorbell_set_other_core(doorbell_psg_write);
+             }
+             break;
++        case (VDP_DATA): // OpenSpand Card: TMS9918A
++            if (vdpEnabled)
++                vdp_data_write(z80Data);
++            break;
++        case (VDP_CTRL):
++            if (vdpEnabled)
++                vdp_ctrl_write(z80Data);
++            break;
+         case (0xFD): // disable NMI generator
+             NMI_generator = 0;
++            vdp_rom_out_fd(); // OpenSpand Card: and the TMS ROM's latch
+             // Prepare for coming keyboard scan,
+             // which can only occur if NMI is disabled.
+             key_joy_update();
+@@ -703,13 +853,6 @@
      }
      wait_for_hi(Z80_IORQ);
      wait_for_hi(Z80_WR);
@@ -174,18 +292,20 @@ diff -ruN a/HRT_impl.h b/HRT_impl.h
  }
  
  #endif // _HRT_IMPL_H_
-diff -ruN a/OpenSpand_SW.ino b/OpenSpand_SW.ino
+diff -ruN -x .git a/OpenSpand_SW.ino b/OpenSpand_SW.ino
 --- a/OpenSpand_SW.ino	2026-12-11 04:50:33
 +++ b/OpenSpand_SW.ino	2026-12-11 14:35:28
-@@ -29,7 +29,6 @@
+@@ -29,8 +29,8 @@
      #include "src/ff_zxpand/diskio.h"
      #include "src/ff_zxpand/ff.h"
  }
 -#include "hardware/vreg.h"
  #include "globals_impl.h"
++#include "tms9918_impl.h"
  #include "audio_impl.h"
  #include "config_impl.h"
-@@ -39,16 +38,23 @@
+ #include "joy_impl.h"
+@@ -39,16 +39,23 @@
  #include "long_commands_impl.h"
  #include "reset_impl.h"
  #include "roms_impl.h"
@@ -213,7 +333,7 @@ diff -ruN a/OpenSpand_SW.ino b/OpenSpand_SW.ino
      // wait for clocks to settle
      delay(10);
  
-@@ -70,8 +76,11 @@
+@@ -70,8 +77,11 @@
      //uint32_t freq = clock_get_hz(clk_sys);
      //Serial.println(freq);
  
@@ -225,7 +345,7 @@ diff -ruN a/OpenSpand_SW.ino b/OpenSpand_SW.ino
      uart_init(zxSerialUart, 38400);
  
      I2C_init();
-@@ -105,9 +114,12 @@
+@@ -105,9 +115,12 @@
      // Set higher priority for doorbell IRQ to fix audio stuttering.
      irq_set_priority(SIO_IRQ_BELL, 0);
  
@@ -238,7 +358,7 @@ diff -ruN a/OpenSpand_SW.ino b/OpenSpand_SW.ino
      reset_release_and_wait(1);
  
      // Start the watchdog timer (WDT), set to 5 seconds
-@@ -123,6 +135,7 @@
+@@ -123,6 +136,7 @@
  {   // Long commands
      // Reset the WDT. If a long command takes too long, the RP2350 will be reset :D
      rp2040.wdt_reset();
@@ -246,7 +366,7 @@ diff -ruN a/OpenSpand_SW.ino b/OpenSpand_SW.ino
      ext_kbd_poll();
      if ((gpio_get(Z80_RST) == 0) || (rstZ80Debounced == 0))
      {   // reset button
-@@ -141,6 +154,10 @@
+@@ -141,6 +155,10 @@
      }
  }
  
@@ -257,7 +377,7 @@ diff -ruN a/OpenSpand_SW.ino b/OpenSpand_SW.ino
  void __time_critical_func(loop1)()
  {   // hard realtime stuff
      while (1)
-@@ -152,36 +169,35 @@
+@@ -152,36 +170,35 @@
          // - Computed goto array.
          // Also: this works very well!
  
@@ -308,7 +428,7 @@ diff -ruN a/OpenSpand_SW.ino b/OpenSpand_SW.ino
              }
              // no else by design
          }
-diff -ruN a/audio.h b/audio.h
+diff -ruN -x .git a/audio.h b/audio.h
 --- a/audio.h	2026-12-11 04:50:33
 +++ b/audio.h	2026-12-11 14:35:28
 @@ -40,6 +40,14 @@
@@ -326,7 +446,7 @@ diff -ruN a/audio.h b/audio.h
  void audio_init(void);
  void audio_mode_set(uint8_t);
  
-diff -ruN a/audio_impl.h b/audio_impl.h
+diff -ruN -x .git a/audio_impl.h b/audio_impl.h
 --- a/audio_impl.h	2026-12-11 04:50:33
 +++ b/audio_impl.h	2026-12-11 14:35:28
 @@ -20,11 +20,13 @@
@@ -493,7 +613,7 @@ diff -ruN a/audio_impl.h b/audio_impl.h
      // AY/YM mixer default settings
      psg0_ch0_position  = 127;
      psg1_ch0_position  = 127;
-diff -ruN a/config_impl.h b/config_impl.h
+diff -ruN -x .git a/config_impl.h b/config_impl.h
 --- a/config_impl.h	2026-12-11 04:50:33
 +++ b/config_impl.h	2026-12-11 14:35:28
 @@ -245,6 +245,29 @@
@@ -526,12 +646,28 @@ diff -ruN a/config_impl.h b/config_impl.h
      if (audioMode == AUDIO_MODE_DUAL_AY)
      {
          zx81_screen_print_at((char *)"A: AUDIO MODE DUAL AY-3-8910    ", 0, printLine);
-@@ -693,6 +716,21 @@
-                         break;
-                     case 'B': // set limit for M1NOT-enabled code execution
+@@ -307,6 +330,17 @@
+     }
+     printLine++;
+     //################################
++    // OpenSpand Card: the TMS9918A on ports 3Fh and 7Fh, its picture on HDMI
++    if (tms9918Mode == 1)
++    {
++        zx81_screen_print_at((char *)"9: TMS9918A ON (PORTS 3F 7F)", 0, printLine);
++    }
++    else
++    {
++        zx81_screen_print_at((char *)"9: TMS9918A OFF             ", 0, printLine);
++    }
++    printLine++;
++    //################################
+     if (joyMode == 0)
+     {
+         zx81_screen_print_at((char *)"J: JOYSTICK CURSOR + 0     ", 0, printLine);
+@@ -695,12 +729,32 @@
                          m1NotFix = (m1NotFix & 1) ^ 1;
-+                        config_banner();
-+                        break;
+                         config_banner();
+                         break;
 +                    case 'O': // OpenSpand Card: 8000h..BFFFh from the card, a TS1500's own RAM, or auto
 +                        if (ts1500Ram == TS1500_RAM_AUTO)
 +                        {
@@ -545,13 +681,26 @@ diff -ruN a/config_impl.h b/config_impl.h
 +                        {
 +                            ts1500Ram = TS1500_RAM_AUTO;
 +                        }
++                        config_banner();
++                        break;
+                     case 'A': // toggle audio mode AY/YM
+                         audio_mode_set(audioMode + 1);
                          config_banner();
                          break;
-                     case 'A': // toggle audio mode AY/YM
-diff -ruN a/dvi_impl.h b/dvi_impl.h
+                     case 'G': // toggle gfx mode
+                         gfx_mode_set(gfxMode + 1);
++                        config_banner();
++                        break;
++                    case '9': // OpenSpand Card: TMS9918A on or off
++                        tms9918Mode = tms9918Mode == 1 ? 0 : 1;
++                        vdpEnabled = tms9918Mode;
+                         config_banner();
+                         break;
+                     case 'V': // toggle video mode
+diff -ruN -x .git a/dvi_impl.h b/dvi_impl.h
 --- a/dvi_impl.h	1969-12-31 19:00:00
-+++ b/dvi_impl.h	2026-12-11 14:35:28
-@@ -0,0 +1,593 @@
++++ b/dvi_impl.h	2026-12-13 16:00:39
+@@ -0,0 +1,665 @@
 +/*
 +DVI out over HSTX for the OpenSpand Card v0.2, in place of upstream's composite video.
 +
@@ -573,6 +722,11 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +with InfoFrames, audio clock regeneration or audio samples from audio_impl.h's 48 kHz
 +ring. A line's blanking is a command list in one of 15 slots, filled by the line
 +interrupt 7 or 8 lines ahead.
++
++With the TMS9918A on (config option 9) and its picture turned on (register 1, bit 6),
++frames show the TMS9918A's picture in place of the ZX81's: its 256 x 192 in the middle
++of the 320 x 240, with a border in the backdrop colour, doubled both ways as before. The
++line interrupt draws each TMS line (tms9918_render.h) as it would a ZX81 frame line.
 +
 +This file is part of OpenSpand (GPL-3.0-or-later).
 +*/
@@ -613,6 +767,7 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +}
 +#define memset dvi_memset
 +#include "hdmi_packet.h"
++#include "tms9918_render.h"
 +
 +// Horizontally, two pixels per T-state. A line is placed by the T-state of its first
 +// byte, snapped to the ZX81's 4 T-state character slots. Where lines start depends on the
@@ -672,6 +827,7 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +static volatile uint8_t dviShow = 0, dviDraw = 1, dviReady = 0xFF; // 0xFF: no new frame yet
 +static uint32_t dviRingTail;
 +static unsigned dviFrameBytes; // pixel bytes since the last frame mark
++static int dviDrawBorder = -1; // the border dviDraw was cleared to, if nothing is drawn since
 +
 +static void __not_in_flash_func(dvi_fb_clear)(uint8_t fb)
 +{
@@ -734,6 +890,13 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +            // length isn't a safe test: it measured 310 lines on a TS1000, not 262, and
 +            // a TS1500 failed a 300 to 320 window.
 +            unsigned bytes = dviFrameBytes;
++            // A program that reads the keyboard and then OUTs in a tight loop (a sound
++            // routine, say) ends tens of thousands of these a second. Clearing the
++            // 9,600-byte buffer for each one kept core 0 in this IRQ, loop() never fed
++            // the watchdog, and the card reset the computer. With nothing drawn since
++            // the buffer was last cleared to this border, there is nothing to do.
++            if (bytes == 0 && dviDrawBorder == borderInverter)
++                continue;
 +            dviFrameBytes = 0;
 +            int first = dviFrameFirst;
 +            dviFrameFirst = -1;
@@ -749,6 +912,7 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +            }
 +            if (bytes < DVI_FRAME_BYTES_MIN) {
 +                dvi_fb_clear(dviDraw);
++                dviDrawBorder = borderInverter;
 +                continue;
 +            }
 +            if (mode == dviSlot) {
@@ -785,6 +949,7 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +            dviDraw = next;
 +            restore_interrupts(irqs);
 +            dvi_fb_clear(next);
++            dviDrawBorder = borderInverter;
 +        } else {
 +            dviFrameBytes++;
 +            dvi_fb_put(v);
@@ -944,9 +1109,47 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +static const uint8_t dviBlackRow[DVI_FB_STRIDE] = {0}; // all 0: black
 +static unsigned dviMissed = DVI_MISSED_TO_BLANK;
 +
++// TMS9918A: whether this frame shows its picture, its colours doubled for the 2:1
++// output, and the longest line drawn so far this frame, in microseconds.
++static bool dviTms;
++static uint16_t dviTmsColour[16];
++static uint32_t dviTmsLongest;
++
++static void __not_in_flash_func(dvi_render_tms)(unsigned fbY, uint16_t *out)
++{
++    const unsigned top = (DVI_FB_H - TMS_H) / 2, left = (DVI_FB_W - TMS_W) / 2;
++    const uint16_t back = dviTmsColour[vdp.reg[7] & 0x0F];
++    if (fbY < top || fbY >= top + TMS_H) {
++        for (unsigned i = 0; i < DVI_FB_W; i++)
++            out[i] = back;
++        return;
++    }
++    uint32_t start = timer_hw->timerawl;
++    uint8_t pix[TMS_W];
++    tms_line(fbY - top, pix);
++    for (unsigned i = 0; i < left; i++)
++        out[i] = out[left + TMS_W + i] = back;
++    for (unsigned i = 0; i < TMS_W; i++)
++        out[left + i] = dviTmsColour[pix[i]];
++    uint32_t took = timer_hw->timerawl - start;
++    if (took > dviTmsLongest)
++        dviTmsLongest = took;
++    // Late if the control channel has already loaded this line's pixel block: frame
++    // line fbY goes out first as output line 2 fbY, whose block is blank + 4 fbY + 1.
++    const unsigned blank = V_TOTAL - V_ACTIVE;
++    unsigned next = ((uint32_t)dma_hw->ch[dviControl].read_addr - (uint32_t)dviBlocks) /
++                    sizeof(dvi_block_t);
++    if (next > blank + 4 * fbY + 1 && next < DVI_BLOCKS - 1)
++        vdpRenderLate = vdpRenderLate + 1;
++}
++
 +static void __not_in_flash_func(dvi_render)(unsigned fbY)
 +{
 +    uint32_t *out = dviLineBuf[fbY % DVI_LINE_BUFS];
++    if (dviTms) {
++        dvi_render_tms(fbY, (uint16_t *)out);
++        return;
++    }
 +    const uint8_t *in = dviMissed >= DVI_MISSED_TO_BLANK ? dviBlackRow : dviFb[dviShow][fbY];
 +    for (unsigned i = 0; i < DVI_FB_STRIDE; i++, out += 4) {
 +        const uint32_t *e = dviExpand[in[i]];
@@ -956,6 +1159,7 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +
 +static void __not_in_flash_func(dvi_new_frame)(void)
 +{
++    dviTms = vdpEnabled && (vdp.reg[1] & VDP_R1_BLANK);
 +    if (dviReady != 0xFF) {
 +        dviShow = dviReady;
 +        dviReady = 0xFF;
@@ -972,6 +1176,7 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +// X) it points at block X + 1 or X + 2, for picture line y (slot block blank + 2y) at
 +// blank + 2y + 1 or + 2. Picture lines come out exact; a blank line may read one late.
 +static bool dviFrameDone;
++static bool dviTmsFrameMarked;
 +static int dviDrainIrq;
 +
 +// irq_set_pending is in flash; this is what it does on the Arm cores.
@@ -1016,6 +1221,20 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +        return;
 +    }
 +    dviFrameDone = false;
++    // TMS9918A: its 192 lines are output lines 48..431 (rows 24..215, doubled), so its
++    // frame ends as output line 432 starts. This interrupt can work out the same line
++    // twice (VDPTEST counted 142 frames in 120 with a plain == 432), so the frame is
++    // marked once and the mark clears on the next frame's picture lines.
++    if (line - blank >= 432) {
++        if (!dviTmsFrameMarked) {
++            dviTmsFrameMarked = true;
++            vdp_frame_end();
++            vdpRenderUs = dviTmsLongest > 255 ? 255 : (uint8_t)dviTmsLongest;
++            dviTmsLongest = 0;
++        }
++    } else {
++        dviTmsFrameMarked = false;
++    }
 +    // This interrupt comes as picture line y starts, about when the old row interrupt
 +    // came for line y - 1, so render as that did: two frame lines ahead of the output.
 +    unsigned y = line - blank;
@@ -1127,6 +1346,8 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +// After dvi_clocks_init() and pio_video_code_init() (for borderInverter).
 +void dvi_init(void)
 +{
++    for (unsigned c = 0; c < 16; c++)
++        dviTmsColour[c] = tmsRgb332[c] * 0x0101u;
 +    for (unsigned b = 0; b < 256; b++) {
 +        uint8_t *out = (uint8_t *)dviExpand[b];
 +        for (unsigned i = 0; i < 8; i++)
@@ -1145,7 +1366,7 @@ diff -ruN a/dvi_impl.h b/dvi_impl.h
 +#undef memset
 +
 +#endif // _DVI_IMPL_H_
-diff -ruN a/globals.h b/globals.h
+diff -ruN -x .git a/globals.h b/globals.h
 --- a/globals.h	2026-12-11 04:50:33
 +++ b/globals.h	2026-12-11 14:35:28
 @@ -19,6 +19,26 @@
@@ -1175,11 +1396,12 @@ diff -ruN a/globals.h b/globals.h
  #define OPENSPAND_VERSION_STRING "0.51.4"
  // IO addresses
  #define OPENSPAND_LO        0x07
-@@ -108,7 +128,13 @@
+@@ -108,8 +128,16 @@
  #define m1NotFix            persistentVariables[19]
  #define OpenSpandExtended   persistentVariables[20]
  #define refreshFrom649Rom   persistentVariables[21]
 -#define pvNotUsed0          persistentVariables[22]
+-#define pvCheckSum          persistentVariables[23]
 +// OpenSpand Card: who answers reads of 8000h..BFFFh. A TS1500's own 16K of RAM does,
 +// once RAMCS is held high (the card holds it high always). AUTO goes by what
 +// ts1500_detect() found at power-on; any other saved value, 0xFF included, means AUTO.
@@ -1187,10 +1409,13 @@ diff -ruN a/globals.h b/globals.h
 +#define TS1500_RAM_CARD     0
 +#define TS1500_RAM_OWN      1
 +#define TS1500_RAM_AUTO     2
- #define pvCheckSum          persistentVariables[23]
++// OpenSpand Card: the TMS9918A (tms9918.h). 1 on; anything else, 0xFF included, off.
++#define tms9918Mode         persistentVariables[23]
++#define pvCheckSum          persistentVariables[24]
  
  void persistent_storage_clear(void);
-@@ -123,6 +149,8 @@
+ void persistent_storage_save(void);
+@@ -123,6 +151,8 @@
  void zeddify(char*);
  void init_filesystem(void);
  void deZeddify2(char *, uint);
@@ -1199,10 +1424,18 @@ diff -ruN a/globals.h b/globals.h
  uint8_t zx81MemRead(uint16_t);
  void zx81MemWrite(uint16_t, uint8_t);
  uint8_t zx81MemRfshRead(uint16_t);
-diff -ruN a/globals_impl.h b/globals_impl.h
+diff -ruN -x .git a/globals_impl.h b/globals_impl.h
 --- a/globals_impl.h	2026-12-11 04:50:33
-+++ b/globals_impl.h	2026-12-11 14:35:28
-@@ -37,6 +37,12 @@
++++ b/globals_impl.h	2026-12-13 16:01:21
+@@ -27,6 +27,7 @@
+ #include "roms.h"
+ #include "Wire.h"
+ #include "pio_video_code.h"
++#include "tms9918.h"
+ extern "C" {
+     #include "src/ff_zxpand/integer.h"
+     #include "src/ff_zxpand/ff.h"
+@@ -37,10 +38,16 @@
  uint8_t * memRfshRead[8];
  uint8_t * memWrite[8];
  uint16_t memBlockMirrorMask[8];
@@ -1215,7 +1448,54 @@ diff -ruN a/globals_impl.h b/globals_impl.h
  uint16_t executeMax;
  uint16_t charTop;
  bool i2cPauseBackground;
-@@ -565,6 +571,36 @@
+-uint8_t persistentVariables[24];
++uint8_t persistentVariables[25];
+ uint8_t eepromZxpand[256];
+ pico_fatfs_spi_config_t openspand_fatfs_spi_config = {
+     spi1,
+@@ -352,6 +359,7 @@
+         memcpy(baseRom, zxRoms[romUsed][ROM_BAS], romSize);
+         memcpy(overlayRom, zxRoms[romUsed][ROM_OVL], romSize);
+         memcpy(v649Rom, zx81Rom, 8192);
++        vdp_rom_latch_build(); // OpenSpand Card: the TMS ROM's latch, from overlayRom
+     }
+ 
+     overlay_rom_set();
+@@ -490,6 +498,16 @@
+             memBlockMirrorMask[5] = memBlockMirrorMask[1];
+             memBlockMirrorMask[6] = memBlockMirrorMask[2];
+             memBlockMirrorMask[7] = memBlockMirrorMask[3];
++
++            // OpenSpand Card: past 16K of RAM nothing answers at C000h..FFFFh but an
++            // opcode fetch, which z80_opcode_at sends to 4000h..7FFFh (the display
++            // file runs at D_FILE + 8000h). Reads give FFh, writes go nowhere. Only a
++            // 16K pack shows its RAM there. JoBasic (TMS9918A) keeps its sprite table
++            // above RAMTOP: at C004h in 16-48K, mirrored onto the system variables.
++            memRead[6] = memRead[7] = noMemory;
++            memWrite[6] = memWrite[7] = romWriteProtect;
++            memRfshRead[6] = memRfshRead[7] = noMemory;
++            memBlockMirrorMask[6] = memBlockMirrorMask[7] = 0;
+             break;
+         default:
+         case (32):
+@@ -527,6 +545,16 @@
+             memBlockMirrorMask[5] = 8191;
+             memBlockMirrorMask[6] = memBlockMirrorMask[2];
+             memBlockMirrorMask[7] = memBlockMirrorMask[3];
++
++            // OpenSpand Card: past 16K of RAM nothing answers at C000h..FFFFh but an
++            // opcode fetch, which z80_opcode_at sends to 4000h..7FFFh (the display
++            // file runs at D_FILE + 8000h). Reads give FFh, writes go nowhere. Only a
++            // 16K pack shows its RAM there. JoBasic (TMS9918A) keeps its sprite table
++            // above RAMTOP: at C004h in 16-48K, mirrored onto the system variables.
++            memRead[6] = memRead[7] = noMemory;
++            memWrite[6] = memWrite[7] = romWriteProtect;
++            memRfshRead[6] = memRfshRead[7] = noMemory;
++            memBlockMirrorMask[6] = memBlockMirrorMask[7] = 0;
+             break;
+         case (48):
+             // 16-64k ram region
+@@ -565,6 +593,36 @@
              memBlockMirrorMask[7] = 8191;
              break;
      }
@@ -1252,7 +1532,7 @@ diff -ruN a/globals_impl.h b/globals_impl.h
  }
  
  void gfx_mode_set(uint8_t wantedMode)
-@@ -629,6 +665,10 @@
+@@ -629,6 +687,15 @@
      {   // default to the 649 ROM if invalid value
          refreshFrom649Rom = 1;
      }
@@ -1260,10 +1540,15 @@ diff -ruN a/globals_impl.h b/globals_impl.h
 +    {   // a card never set up reads 0xFF here
 +        ts1500Ram = TS1500_RAM_AUTO;
 +    }
++    if (tms9918Mode != 1)
++    {
++        tms9918Mode = 0;
++    }
++    vdpEnabled = tms9918Mode;
      rom_ram_set(true, romUsed, ramLowSize, ramSize);
      gfx_mode_set(gfxMode);
      joy_mode_set(joyMode);
-@@ -1292,6 +1332,7 @@
+@@ -1292,6 +1359,7 @@
      }
      else
      {
@@ -1271,7 +1556,7 @@ diff -ruN a/globals_impl.h b/globals_impl.h
          if (*p == '$')
          {
              uart_init(zxSerialUart, 38400);
-@@ -1302,6 +1343,7 @@
+@@ -1302,6 +1370,7 @@
              ret = 0x40;
              sb = 0;
          }
@@ -1279,7 +1564,7 @@ diff -ruN a/globals_impl.h b/globals_impl.h
      }
      globalData[0] = length & 255;
      globalData[1] = length / 256;
-diff -ruN a/hdmi_packet.h b/hdmi_packet.h
+diff -ruN -x .git a/hdmi_packet.h b/hdmi_packet.h
 --- a/hdmi_packet.h	1969-12-31 19:00:00
 +++ b/hdmi_packet.h	2026-12-11 14:35:28
 @@ -0,0 +1,232 @@
@@ -1515,7 +1800,7 @@ diff -ruN a/hdmi_packet.h b/hdmi_packet.h
 +                         hdmi_terc4[v >> 28 & 15]);
 +    }
 +}
-diff -ruN a/joy_impl.h b/joy_impl.h
+diff -ruN -x .git a/joy_impl.h b/joy_impl.h
 --- a/joy_impl.h	2026-12-11 04:50:33
 +++ b/joy_impl.h	2026-12-11 14:35:28
 @@ -19,6 +19,8 @@
@@ -1596,7 +1881,7 @@ diff -ruN a/joy_impl.h b/joy_impl.h
      }
  
      // Cheap (8 bytes) - keeps mergedKeyData fresh for core1's iorq_rd() without
-diff -ruN a/leds.h b/leds.h
+diff -ruN -x .git a/leds.h b/leds.h
 --- a/leds.h	2026-12-11 04:50:33
 +++ b/leds.h	2026-12-11 14:35:28
 @@ -28,11 +28,15 @@
@@ -1646,7 +1931,7 @@ diff -ruN a/leds.h b/leds.h
  }
  
  static void __force_inline led_green_forced_on(void)
-diff -ruN a/leds_impl.h b/leds_impl.h
+diff -ruN -x .git a/leds_impl.h b/leds_impl.h
 --- a/leds_impl.h	2026-12-11 04:50:33
 +++ b/leds_impl.h	2026-12-11 14:35:28
 @@ -21,8 +21,8 @@
@@ -1692,7 +1977,7 @@ diff -ruN a/leds_impl.h b/leds_impl.h
      pwm_init(pwmSliceLEDS, &configGREEN, true);
      led_red_forced_off();
      led_green_forced_off();
-diff -ruN a/pins.h b/pins.h
+diff -ruN -x .git a/pins.h b/pins.h
 --- a/pins.h	2026-12-11 04:50:33
 +++ b/pins.h	2026-12-11 14:35:28
 @@ -17,13 +17,32 @@
@@ -1816,7 +2101,7 @@ diff -ruN a/pins.h b/pins.h
 +#define SD_MOSI             47 // SPI1 TX
  
  #endif // _PINS_H_
-diff -ruN a/pio_video_code.pio b/pio_video_code.pio
+diff -ruN -x .git a/pio_video_code.pio b/pio_video_code.pio
 --- a/pio_video_code.pio	2026-12-11 04:50:33
 +++ b/pio_video_code.pio	2026-12-11 14:35:28
 @@ -19,7 +19,9 @@
@@ -1898,7 +2183,7 @@ diff -ruN a/pio_video_code.pio b/pio_video_code.pio
      pio_sm_set_enabled(pio, sm, true);
  }
  %}
-diff -ruN a/pio_video_code_impl.h b/pio_video_code_impl.h
+diff -ruN -x .git a/pio_video_code_impl.h b/pio_video_code_impl.h
 --- a/pio_video_code_impl.h	2026-12-11 04:50:33
 +++ b/pio_video_code_impl.h	2026-12-11 14:35:28
 @@ -26,6 +26,7 @@
@@ -1976,7 +2261,7 @@ diff -ruN a/pio_video_code_impl.h b/pio_video_code_impl.h
  }
  
  void __force_inline line_counter_restart(void)
-diff -ruN a/pio_video_code_pio.h b/pio_video_code_pio.h
+diff -ruN -x .git a/pio_video_code_pio.h b/pio_video_code_pio.h
 --- a/pio_video_code_pio.h	2026-12-11 04:50:33
 +++ b/pio_video_code_pio.h	2026-12-11 14:35:28
 @@ -1,6 +1,6 @@
@@ -2175,7 +2460,7 @@ diff -ruN a/pio_video_code_pio.h b/pio_video_code_pio.h
      pio_sm_set_enabled(pio, sm, true);
  }
  
-diff -ruN a/reset.h b/reset.h
+diff -ruN -x .git a/reset.h b/reset.h
 --- a/reset.h	2026-12-11 04:50:33
 +++ b/reset.h	2026-12-11 14:35:28
 @@ -24,5 +24,7 @@
@@ -2187,7 +2472,7 @@ diff -ruN a/reset.h b/reset.h
  
  #endif // _RESET_H_
 \ No newline at end of file
-diff -ruN a/reset_impl.h b/reset_impl.h
+diff -ruN -x .git a/reset_impl.h b/reset_impl.h
 --- a/reset_impl.h	2026-12-11 04:50:33
 +++ b/reset_impl.h	2026-12-11 14:35:28
 @@ -25,6 +25,7 @@
@@ -2198,7 +2483,15 @@ diff -ruN a/reset_impl.h b/reset_impl.h
  
  void reset_force_low_and_wait(void)
  {
-@@ -76,6 +77,108 @@
+@@ -40,6 +41,7 @@
+ {
+     PSG_reset(psg0);
+     PSG_reset(psg1);
++    vdp_reset();
+ 
+     NMI_generator = 0;
+     vsync_off();
+@@ -76,6 +78,108 @@
          }
          while (rstZ80Debounced != 1);
      }
@@ -2308,7 +2601,29 @@ diff -ruN a/reset_impl.h b/reset_impl.h
  
  #endif // _RESET_IMPL_H_
 \ No newline at end of file
-diff -ruN a/src/rom/zx81rom_config.asm b/src/rom/zx81rom_config.asm
+diff -ruN -x .git a/roms.h b/roms.h
+--- a/roms.h	2026-11-14 03:58:47
++++ b/roms.h	2026-12-14 04:05:31
+@@ -34,6 +34,7 @@
+ extern uint8_t overlayRom [];
+ extern uint8_t v649Rom [];
+ extern uint8_t romWriteProtect [];
++extern uint8_t noMemory [];
+ extern uint16_t customRomSize;
+ extern uint16_t romSize;
+ 
+diff -ruN -x .git a/roms_impl.h b/roms_impl.h
+--- a/roms_impl.h	2026-11-14 03:58:47
++++ b/roms_impl.h	2026-12-14 04:05:31
+@@ -43,6 +43,7 @@
+ uint8_t overlayRom [16384];
+ uint8_t v649Rom [8192];
+ uint8_t romWriteProtect [8192]; // Write here, never read, fast way to get write protected ROM
++uint8_t noMemory [1] = {0xFF};  // OpenSpand Card: what a read finds where nothing answers (in RAM: core 1 serves it)
+ uint16_t customRomSize;
+ uint16_t romSize;
+ 
+diff -ruN -x .git a/src/rom/zx81rom_config.asm b/src/rom/zx81rom_config.asm
 --- a/src/rom/zx81rom_config.asm	2026-12-11 04:50:33
 +++ b/src/rom/zx81rom_config.asm	2026-12-11 14:35:28
 @@ -42,8 +42,13 @@
@@ -2327,7 +2642,7 @@ diff -ruN a/src/rom/zx81rom_config.asm b/src/rom/zx81rom_config.asm
  
  //-------------------------------------
  //###filler
-diff -ruN a/src/rom/zx81rom_config.h b/src/rom/zx81rom_config.h
+diff -ruN -x .git a/src/rom/zx81rom_config.h b/src/rom/zx81rom_config.h
 --- a/src/rom/zx81rom_config.h	2026-12-11 04:50:33
 +++ b/src/rom/zx81rom_config.h	2026-12-11 14:35:28
 @@ -8,7 +8,7 @@
@@ -2339,7 +2654,712 @@ diff -ruN a/src/rom/zx81rom_config.h b/src/rom/zx81rom_config.h
    0xe1, 0x05, 0xc8, 0xcb, 0xd9, 0xed, 0x4f, 0xfb, 0xe9, 0xd1, 0xc8, 0x18,
    0xf8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-diff -ruN a/ts1500_probe.h b/ts1500_probe.h
+diff -ruN -x .git a/tms9918.h b/tms9918.h
+--- a/tms9918.h	1969-12-31 19:00:00
++++ b/tms9918.h	2026-12-13 16:01:21
+@@ -0,0 +1,88 @@
++/*
++TMS9918A VDP for the OpenSpand Card: the board John Oliger designed for the ZX81 and
++TS1000 (SyncWare News v2 n1, 1984), with Fred Nachbaur's 1986 ROM and software.
++
++The original selects the VDP on any I/O port with A7 low and takes MODE from A6.
++The card answers only the two ports its ROM and software use, so the ports OpenSpand
++already has (07h, 0Fh, 1Fh, all with A7 low) stay as they are.
++
++Core 1 owns the bus side: VRAM, registers, the address and the two-byte control latch.
++Core 0 owns the picture (tms9918_render.h, drawn from dvi_impl.h): while the VDP is on
++and register 1 shows its picture, the HDMI output carries it in place of the ZX81's. The NMI (tms9918_impl.h): the card has no wire to /NMI, so core 1 makes the Z80 run
++CALL 0066h by answering an opcode fetch with bytes of its own.
++
++The status flags are set by core 0 and cleared by core 1,
++so each keeps counts of its own and neither writes the other's words:
++
++- core 0 counts frames (vdpFrames), sprite collisions (vdpCollisions) and writes the
++  fifth-sprite word (vdpFifth: a count in bits 8..31, the sprite number in bits 0..4);
++- core 1 keeps the counts it last showed the Z80. A flag is set while the two differ,
++  and reading status catches core 1 up to the values it just showed.
++
++This file is part of OpenSpand (GPL-3.0-or-later).
++*/
++#ifndef _TMS9918_H_
++#define _TMS9918_H_
++
++#include <stdint.h>
++#include <stdbool.h>
++
++#define VDP_DATA        0x3F    // A6 = 0: VRAM data
++#define VDP_CTRL        0x7F    // A6 = 1: control writes, status reads
++#define VDP_VRAM_SIZE   16384
++#define VDP_VRAM_MASK   (VDP_VRAM_SIZE - 1)
++
++#define VDP_STATUS_F    0x80    // frame flag: set at the end of the last picture line
++#define VDP_STATUS_5S   0x40    // fifth sprite on a line
++#define VDP_STATUS_C    0x20    // sprite collision
++#define VDP_R1_IE       0x20    // register 1: interrupt enable
++#define VDP_R1_BLANK    0x40    // register 1: 1 shows the picture, 0 the backdrop only
++
++// Card only, for measuring the picture while it is new: the longest TMS line core 0
++// drew in the last frame, in microseconds, and how many lines were finished after the
++// HDMI output had started sending them (a count, wrapping at 256).
++#define VDP_RENDER_US   0x5F
++#define VDP_RENDER_LATE 0x5D
++
++typedef struct {
++    uint8_t vram[VDP_VRAM_SIZE];
++    uint8_t reg[8];
++    uint16_t addr;          // auto-incrementing VRAM address, 14 bits
++    uint8_t latched;        // 1 after the first byte of a control pair
++    uint8_t latchByte;      // that first byte
++    uint8_t readAhead;      // the byte the next data read returns
++} vdp_t;
++
++extern vdp_t vdp;
++extern volatile bool vdpEnabled;
++
++// Written by core 0 only.
++extern volatile uint32_t vdpFrames;
++extern volatile uint32_t vdpNmiRaised;  // frame ends that pulled INT (and so /NMI) low
++extern volatile uint32_t vdpCollisions;
++extern volatile uint32_t vdpFifth;
++extern volatile uint8_t vdpRenderUs;
++extern volatile uint8_t vdpRenderLate;
++
++// Written by core 1 only: the frame count the Z80 last saw in a status read.
++extern volatile uint32_t vdpFramesSeen;
++
++// Called by core 0 as the last picture line ends. INT is F AND IE, and the board wires it
++// to /NMI, which the Z80 takes on a falling edge: so a frame end raises an NMI only if F
++// was clear (status read since the last frame) and IE is set.
++static inline void vdp_frame_end(void)
++{
++    bool fWasClear = vdpFrames == vdpFramesSeen;
++    vdpFrames = vdpFrames + 1;
++    if (fWasClear && vdpEnabled && (vdp.reg[1] & VDP_R1_IE))
++        vdpNmiRaised = vdpNmiRaised + 1;
++}
++
++void vdp_reset(void);
++
++// The TMS ROM's latch, as on the board: IN from port FDh maps the EPROM with the Sinclair
++// ROM's 1E00h..1FFFh (its character set) at 0000h..1FFFh, OUT to FDh the whole EPROM.
++// Only with option 9 and ROM CUSTOM, which holds the EPROM (Ea, or Ea and Eb as 16K).
++void vdp_rom_latch_build(void);
++
++#endif // _TMS9918_H_
+diff -ruN -x .git a/tms9918_impl.h b/tms9918_impl.h
+--- a/tms9918_impl.h	1969-12-31 19:00:00
++++ b/tms9918_impl.h	2026-12-13 16:01:29
+@@ -0,0 +1,369 @@
++/*
++TMS9918A VDP for the OpenSpand Card: the bus side, run by core 1 (see tms9918.h).
++
++The port semantics follow vrEmuTms9918 (Troy Schrapel, MIT), the renderer the picture
++will use:
++
++- a data write stores the byte, makes it the read-ahead byte and steps the address;
++- a data read returns the read-ahead byte, then fetches the next one and steps;
++- a control pair is (value, 80h + register) or (address low, address high), the high
++  byte's bit 6 set for writing; setting a read address fetches the first byte at once;
++- any data access or status read clears the control latch.
++
++Everything here is inlined into the bus handlers, which run from RAM.
++
++This file is part of OpenSpand (GPL-3.0-or-later).
++*/
++#ifndef _TMS9918_IMPL_H_
++#define _TMS9918_IMPL_H_
++
++#include "tms9918.h"
++#include <string.h>
++
++vdp_t vdp;
++volatile bool vdpEnabled;   // config option 9 (tms9918Mode), set by persistent_storage_init()
++
++volatile uint32_t vdpFrames;
++volatile uint32_t vdpCollisions;
++volatile uint32_t vdpFifth;
++volatile uint32_t vdpNmiRaised;
++volatile uint8_t vdpRenderUs;
++volatile uint8_t vdpRenderLate;
++
++// Core 1's copies of what the Z80 has already seen.
++volatile uint32_t vdpFramesSeen;
++static uint32_t vdpCollisionsSeen;
++static uint32_t vdpFifthSeen;
++
++// ---------------------------------------------------------------- the NMI (core 1)
++//
++// At an opcode fetch at X the card answers JR -5 (18h FBh at X, X+1), and then, as the
++// Z80 fetches at X-3, CALL 0066h (CDh 66h 00h). That pushes X, as an NMI at X would,
++// and the handler's RETN comes back to X, where the card serves the real bytes again.
++// It may do this only where the card serves X-3..X+1, below 8000h, and where X starts
++// an instruction (the fetch before it wasn't a prefix).
++//
++// A halted Z80 can't be made to run anything, so while IE is set a HALT fetched from
++// the card's memory is answered with JR $ (18h FEh): the Z80 spins on it instead. For
++// the NMI the card answers JR -4 there and CALL 0066h at X-2, which pushes X+1, the byte
++// after the HALT, as an NMI would.
++//
++// The byte for a fetch is worked out first, perhaps more than once while the address
++// settles (vdp_m1_byte), and only once the cycle is certain does anything change
++// (vdp_m1_done). Operand reads (vdp_read) come in order, each once.
++
++// The EPROM with the Sinclair ROM's 1E00h..1FFFh, and the 8K it stands in for while
++// latched (NULL while not). Built by rom_ram_set() whenever it loads a ROM.
++static uint8_t vdpRomLatched[8192];
++static uint8_t *vdpRomWhole;
++
++void vdp_rom_latch_build(void)
++{
++    memcpy(vdpRomLatched, overlayRom, 0x1E00);
++    memcpy(vdpRomLatched + 0x1E00, zx81Rom + 0x1E00, 0x200);
++    vdpRomWhole = NULL;
++}
++
++// Core 1, in the IN and OUT cycles to FDh; the card leaves the data bus alone in both.
++// 8000h..9FFFh may mirror the ROM (memRead[4]), and follows it.
++static inline void __attribute__((always_inline)) vdp_rom_in_fd(void)
++{
++    if (vdpEnabled && romUsed == ROM_CUSTOM && memRead[0] != vdpRomLatched) {
++        vdpRomWhole = memRead[0];
++        if (memRead[4] == vdpRomWhole)
++            memRead[4] = vdpRomLatched;
++        memRead[0] = vdpRomLatched;
++    }
++}
++
++static inline void __attribute__((always_inline)) vdp_rom_out_fd(void)
++{
++    if (vdpRomWhole != NULL) {
++        if (memRead[0] == vdpRomLatched)
++            memRead[0] = vdpRomWhole;
++        if (memRead[4] == vdpRomLatched)
++            memRead[4] = vdpRomWhole;
++        vdpRomWhole = NULL;
++    }
++}
++
++#ifndef VDP_SERVES
++#define VDP_SERVES(a)   (memDrive[(a) >> 13] != 0)  // the card answers reads there
++#endif
++
++enum {
++    VDP_INJ_IDLE, VDP_INJ_JR, VDP_INJ_CALL, VDP_INJ_LO, VDP_INJ_HI, VDP_INJ_SPIN,
++};
++enum { VDP_M1_REAL, VDP_M1_SPIN, VDP_M1_JR, VDP_M1_CALL };   // what vdp_m1_byte served
++
++static uint32_t vdpNmiTaken;    // vdpNmiRaised as of the last NMI given
++static bool vdpWatch;           // IE is set: fetches need looking at
++static uint8_t vdpInj;          // VDP_INJ_*
++static uint8_t vdpInjOffset;    // FBh, or FCh after a HALT
++static uint16_t vdpInjX, vdpInjT;   // where it was fetched; where the CALL goes
++
++// What a fetch looks at, worked out beforehand: after the fetch before it, when the bus
++// is free, and when register 1 changes. A fetch has little time (core 1 must have the
++// byte ready about when MREQ falls), so on the fetch itself the card only compares.
++typedef struct {
++    uint32_t specA;     // a fetch here is answered specB, of kind specK (none: 10000h)
++    uint16_t lastA;     // the last fetch's address
++    uint8_t specB, specK;
++    uint8_t go;         // a fetch elsewhere may become the NMI's JR
++    uint8_t goSame;     // a fetch at lastA again (JR $) may
++    uint8_t pend;       // an NMI is waiting and may be given (a HALT takes it)
++    uint8_t halt;       // IE is set: a HALT becomes JR $
++    uint8_t ok;         // bit n: the card serves the 8K at n * 2000h, below 8000h
++    uint8_t last, prev; // the bytes served at the last fetch and at the one before it
++} vdp_fetch_t;
++static vdp_fetch_t vdpF;
++
++#define VDP_NO_SPEC 0x10000u
++
++__force_inline bool vdp_prefix(uint8_t b)
++{
++    return b == 0xCB || b == 0xDD || b == 0xED || b == 0xFD;
++}
++
++// Work out the flags again. Call after anything they depend on changes.
++__force_inline void vdp_fetch_update(void)
++{
++    const bool idle = vdpInj == VDP_INJ_IDLE;
++    const bool pend = vdpWatch && idle && vdpNmiRaised != vdpNmiTaken;
++    vdpF.pend = pend;
++    vdpF.go = pend && !vdp_prefix(vdpF.last);
++    vdpF.goSame = pend && !vdp_prefix(vdpF.prev);
++    vdpF.halt = vdpWatch && idle;
++}
++
++static void vdp_fetch_ok(void)
++{
++    uint8_t ok = 0;
++    for (int n = 0; n < 4; n++)
++        if (VDP_SERVES(n << 13))
++            ok |= 1 << n;
++    vdpF.ok = ok;
++}
++
++static void vdp_nmi_reset(void)
++{
++    vdpNmiTaken = vdpNmiRaised;
++    vdpWatch = false;
++    vdpInj = VDP_INJ_IDLE;
++    vdpF.specA = VDP_NO_SPEC;
++    vdpF.lastA = 0;
++    vdpF.last = 0;
++    vdpF.prev = 0;
++    vdp_fetch_ok();
++    vdp_fetch_update();
++}
++
++// Note the byte served at a fetch. A fetch at the same address again (JR $, or core 1
++// answering one fetch twice) keeps the byte before it.
++__force_inline void vdp_m1_note(uint16_t a, uint8_t served)
++{
++    if (a != vdpF.lastA) {
++        vdpF.prev = vdpF.last;
++        vdpF.lastA = a;
++    }
++    vdpF.last = served;
++    vdp_fetch_update();
++}
++
++// Only this test is on the fetch path when nothing is going on.
++__force_inline bool vdp_m1_armed(void)
++{
++    return vdpWatch | (vdpInj != VDP_INJ_IDLE);
++}
++
++// Whether X-back..X+1 are all in one 8K the card serves, below 8000h.
++__force_inline bool vdp_room(uint16_t x, unsigned back)
++{
++    const unsigned o = x & 0x1FFF;
++    return o >= back && o != 0x1FFF && ((vdpF.ok >> (x >> 13)) & 1);
++}
++
++// The byte to answer an opcode fetch at a with, given the real one, op; the kind of
++// answer goes in bits 8.. (VDP_M1_*). This runs before MREQ falls: keep it short.
++__force_inline uint32_t vdp_m1_byte(uint16_t a, uint8_t op)
++{
++    if (a == vdpF.specA)
++        return vdpF.specB | (uint32_t)vdpF.specK << 8;
++    if (__builtin_expect(op == 0x76, 0)) {
++        if (vdpF.halt && vdp_room(a, 2))
++            return 0x18 | (vdpF.pend ? VDP_M1_JR : VDP_M1_SPIN) << 8;
++        return op;
++    }
++    if ((a != vdpF.lastA ? vdpF.go : vdpF.goSame) && vdp_room(a, 3))
++        return 0x18 | VDP_M1_JR << 8;
++    return op;
++}
++
++// After the fetch, with the bus free: what was served at a (vdp_m1_byte's answer) and
++// the real byte, op.
++__force_inline void vdp_m1_done(uint16_t a, uint32_t served, uint8_t op)
++{
++    switch (served >> 8) {
++    case VDP_M1_SPIN:
++        vdpInj = VDP_INJ_SPIN;
++        vdpInjX = a;
++        break;
++    case VDP_M1_JR:
++        vdpNmiTaken = vdpNmiRaised;
++        vdpInj = VDP_INJ_JR;
++        vdpInjX = a;
++        vdpInjT = a - (op == 0x76 ? 2 : 3);
++        vdpInjOffset = op == 0x76 ? 0xFC : 0xFB;
++        break;
++    case VDP_M1_CALL:
++        vdpInj = VDP_INJ_LO;
++        break;
++    }
++    if (served >> 8) {
++        // Should the same fetch be answered again, it gets the same byte
++        vdpF.specA = a;
++        vdpF.specB = (uint8_t)served;
++        vdpF.specK = VDP_M1_REAL;
++    } else if (vdpInj != VDP_INJ_IDLE && a != vdpF.specA) {
++        // A fetch the injection didn't expect: it went wrong somewhere. Give up on it
++        // rather than wait for a read that won't come.
++        vdpInj = VDP_INJ_IDLE;
++        vdpF.specA = VDP_NO_SPEC;
++    }
++    vdp_m1_note(a, (uint8_t)served);
++}
++
++// A memory read at a while an injection runs: its operand bytes, or d.
++__force_inline uint8_t vdp_read(uint16_t a, uint8_t d)
++{
++    switch (vdpInj) {
++    case VDP_INJ_JR:
++        if (a == (uint16_t)(vdpInjX + 1)) {
++            vdpInj = VDP_INJ_CALL;
++            vdpF.specA = vdpInjT;       // the fetch there gets the CALL
++            vdpF.specB = 0xCD;
++            vdpF.specK = VDP_M1_CALL;
++            return vdpInjOffset;
++        }
++        break;
++    case VDP_INJ_SPIN:
++        if (a == (uint16_t)(vdpInjX + 1)) {
++            vdpInj = VDP_INJ_IDLE;
++            vdpF.specA = VDP_NO_SPEC;
++            return 0xFE;
++        }
++        break;
++    case VDP_INJ_LO:
++        if (a == (uint16_t)(vdpInjT + 1)) {
++            vdpInj = VDP_INJ_HI;
++            return 0x66;
++        }
++        break;
++    case VDP_INJ_HI:
++        if (a == (uint16_t)(vdpInjT + 2)) {
++            vdpInj = VDP_INJ_IDLE;
++            vdpF.specA = VDP_NO_SPEC;
++            return 0x00;
++        }
++        break;
++    }
++    return d;
++}
++
++// After vdp_read, once its byte is on the bus.
++__force_inline void vdp_read_done(void)
++{
++    if (vdpInj == VDP_INJ_IDLE)
++        vdp_fetch_update();
++}
++
++void vdp_reset(void)
++{
++    memset(vdp.reg, 0, sizeof vdp.reg);
++    vdp.addr = 0;
++    vdp.latched = 0;
++    vdp.latchByte = 0;
++    vdp.readAhead = 0;
++    vdpFramesSeen = vdpFrames;
++    vdpCollisionsSeen = vdpCollisions;
++    vdpFifthSeen = vdpFifth;
++    vdp_nmi_reset();
++}
++
++// The byte for IN (3Fh). Call vdp_data_read_done() once the cycle is over.
++__force_inline uint8_t vdp_data_read(void)
++{
++    return vdp.readAhead;
++}
++
++__force_inline void vdp_data_read_done(void)
++{
++    vdp.latched = 0;
++    vdp.readAhead = vdp.vram[vdp.addr];
++    vdp.addr = (vdp.addr + 1) & VDP_VRAM_MASK;
++}
++
++// The byte for IN (7Fh). Call vdp_status_read_done() with the same counts afterwards.
++__force_inline uint8_t vdp_status(uint32_t frames, uint32_t collisions, uint32_t fifth)
++{
++    uint8_t s = (uint8_t)(fifth & 0x1F);
++    if (frames != vdpFramesSeen)
++        s |= VDP_STATUS_F;
++    if ((fifth >> 8) != (vdpFifthSeen >> 8))
++        s |= VDP_STATUS_5S;
++    if (collisions != vdpCollisionsSeen)
++        s |= VDP_STATUS_C;
++    return s;
++}
++
++__force_inline void vdp_status_read_done(uint32_t frames, uint32_t collisions, uint32_t fifth)
++{
++    vdpFramesSeen = frames;
++    vdpCollisionsSeen = collisions;
++    vdpFifthSeen = fifth;
++    vdp.latched = 0;
++}
++
++__force_inline void vdp_data_write(uint8_t d)
++{
++    vdp.latched = 0;
++    vdp.readAhead = d;
++    vdp.vram[vdp.addr] = d;
++    vdp.addr = (vdp.addr + 1) & VDP_VRAM_MASK;
++}
++
++__force_inline void vdp_ctrl_write(uint8_t d)
++{
++    if (!vdp.latched) {
++        vdp.latchByte = d;
++        vdp.latched = 1;
++        return;
++    }
++    vdp.latched = 0;
++    if (d & 0x80) {
++        uint8_t r = d & 7;
++        if (r == 1) {
++            // IE going on while F is set pulls INT low: an NMI, as at a frame end
++            if ((vdp.latchByte & VDP_R1_IE) && !(vdp.reg[1] & VDP_R1_IE) &&
++                vdpFrames != vdpFramesSeen)
++                vdpNmiTaken = vdpNmiRaised - 1;
++            vdpWatch = vdpEnabled && (vdp.latchByte & VDP_R1_IE);
++            // IE off: drop an NMI not yet given, so that it can't come long after,
++            // the next time IE goes on, into code that doesn't expect it
++            if (!vdpWatch && vdpInj == VDP_INJ_IDLE)
++                vdpNmiTaken = vdpNmiRaised;
++            if (vdpWatch)
++                vdp_fetch_ok();
++            vdp_fetch_update();
++        }
++        vdp.reg[r] = vdp.latchByte;
++    } else {
++        vdp.addr = (uint16_t)(vdp.latchByte | ((d & 0x3F) << 8));
++        if (!(d & 0x40)) {
++            vdp.readAhead = vdp.vram[vdp.addr];
++            vdp.addr = (vdp.addr + 1) & VDP_VRAM_MASK;
++        }
++    }
++}
++
++#endif // _TMS9918_IMPL_H_
+diff -ruN -x .git a/tms9918_render.h b/tms9918_render.h
+--- a/tms9918_render.h	1969-12-31 19:00:00
++++ b/tms9918_render.h	2026-12-12 10:12:38
+@@ -0,0 +1,236 @@
++/*
++TMS9918A VDP for the OpenSpand Card: the picture, drawn by core 0 a line at a time from
++the VRAM and registers core 1 keeps (see tms9918.h).
++
++The line renderer is vrEmuTms9918's, changed for the card: Graphics I and II, Text and
++Multicolor, sprites (4 to a line), and the fifth-sprite and collision flags, which go
++out through core 0's counts. Changes from vrEmuTms9918:
++
++- 16 x 16 sprites ignore the two low bits of the sprite's name, as the data sheet says;
++- sprite pattern reads stay inside the 16K;
++- the status register's sprite number is the fifth sprite's, or the last one looked at,
++  not an OR of every line's.
++
++The parts taken from vrEmuTms9918 are under its licence as well as OpenSpand's:
++
++    Copyright (c) 2021 Troy Schrapel  (https://github.com/visrealm/vrEmuTms9918)
++
++    Permission is hereby granted, free of charge, to any person obtaining a copy of
++    this software and associated documentation files (the "Software"), to deal in the
++    Software without restriction, including without limitation the rights to use,
++    copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
++    Software, and to permit persons to whom the Software is furnished to do so,
++    subject to the following conditions:
++
++    The above copyright notice and this permission notice shall be included in all
++    copies or substantial portions of the Software.
++
++    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
++    FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
++    COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
++    AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
++    WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
++
++This file is part of OpenSpand (GPL-3.0-or-later).
++*/
++#ifndef _TMS9918_RENDER_H_
++#define _TMS9918_RENDER_H_
++
++#include "tms9918.h"
++
++#define TMS_W           256
++#define TMS_H           192
++
++// TMS9918A colours as RGB332 (vrEmuTms9918's palette, each channel rounded to the
++// nearest level). 0, transparent, is black.
++static const uint8_t tmsRgb332[16] = {
++    0x00, 0x00, 0x39, 0x79, 0x4B, 0x6F, 0xC9, 0x5B,
++    0xE9, 0xED, 0xD5, 0xDA, 0x35, 0xCA, 0xDA, 0xFF,
++};
++
++static uint8_t tmsSpriteBits[TMS_W];    // per pixel: 0, or the sprite colour + 1
++static bool tmsFrameFifth;              // the fifth-sprite flag went up this frame
++
++static inline uint8_t tms_backdrop(const uint8_t *r) { return r[7] & 0x0F; }
++
++static inline uint8_t tms_fg(const uint8_t *r, uint8_t colour)
++{
++    uint8_t c = colour >> 4;
++    return c ? c : tms_backdrop(r);
++}
++
++static inline uint8_t tms_bg(const uint8_t *r, uint8_t colour)
++{
++    uint8_t c = colour & 0x0F;
++    return c ? c : tms_backdrop(r);
++}
++
++static void __not_in_flash_func(tms_sprites)(const uint8_t *r, unsigned y, uint8_t *pix)
++{
++    const bool mag = r[1] & 0x01;
++    const bool big = r[1] & 0x02;
++    const int size = big ? 16 : 8;
++    const int sizePx = size << mag;
++    const uint8_t *attr = vdp.vram + ((r[5] & 0x7F) << 7);
++    const unsigned pattBase = (r[6] & 0x07) << 11;
++    unsigned shown = 0, number = 31;
++    bool fifth = false, collided = false;
++
++    for (unsigned i = 0; i < 32; i++, attr += 4) {
++        int yPos = attr[0];
++        if (yPos == 0xD0) {     // no sprites from here on
++            number = i;
++            break;
++        }
++        if (yPos > 0xE0)        // -31..0: partly off the top
++            yPos -= 256;
++        int row = (int)y - (yPos + 1);  // a sprite's first row is the line after its Y
++        if (mag)
++            row >>= 1;
++        if (row < 0 || row >= size)
++            continue;
++        if (shown == 0) {
++            uint32_t *b = (uint32_t *)tmsSpriteBits;
++            for (unsigned w = 0; w < TMS_W / 4; w++)
++                b[w] = 0;
++        }
++        if (++shown > 4) {
++            fifth = true;
++            number = i;
++            break;
++        }
++        const uint8_t colour = attr[3] & 0x0F;
++        const unsigned patt = pattBase + (attr[2] & (big ? 0xFC : 0xFF)) * 8 + (unsigned)row;
++        int x = attr[1] - ((attr[3] & 0x80) ? 32 : 0); // early clock
++        int end = x + sizePx;
++        if (end > TMS_W)
++            end = TMS_W;
++        uint8_t bits = vdp.vram[patt & VDP_VRAM_MASK];
++        unsigned screenBit = 0, pattBit = 0;
++        for (int sx = x; sx < end; sx++, screenBit++) {
++            if (sx >= 0 && (bits & 0x80)) {
++                // transparent sprites still count for collisions and the fifth sprite
++                if (colour && tmsSpriteBits[sx] < 2)
++                    pix[sx] = colour;
++                if (tmsSpriteBits[sx])
++                    collided = true;
++                else
++                    tmsSpriteBits[sx] = colour + 1;
++            }
++            if (!mag || (screenBit & 1)) {
++                bits <<= 1;
++                if (++pattBit == 8 && big) {    // left half to right half
++                    pattBit = 0;
++                    bits = vdp.vram[(patt + 16) & VDP_VRAM_MASK];
++                }
++            }
++        }
++    }
++
++    if (fifth && !tmsFrameFifth) {
++        tmsFrameFifth = true;
++        vdpFifth = ((vdpFifth >> 8) + 1) << 8 | number;
++    } else if (!tmsFrameFifth) {
++        vdpFifth = (vdpFifth & ~0x1Fu) | number;
++    }
++    if (collided)
++        vdpCollisions = vdpCollisions + 1;
++}
++
++static void __not_in_flash_func(tms_graphics1)(const uint8_t *r, unsigned y, uint8_t *pix)
++{
++    const uint8_t *names = vdp.vram + ((r[2] & 0x0F) << 10) + (y >> 3) * 32;
++    const uint8_t *patterns = vdp.vram + ((r[4] & 0x07) << 11) + (y & 7);
++    const uint8_t *colours = vdp.vram + (r[3] << 6);
++    for (unsigned tx = 0; tx < 32; tx++) {
++        uint8_t name = names[tx];
++        uint8_t bits = patterns[name * 8];
++        uint8_t colour = colours[name >> 3];
++        uint8_t fg = tms_fg(r, colour), bg = tms_bg(r, colour);
++        for (unsigned b = 0; b < 8; b++, bits <<= 1)
++            *pix++ = (bits & 0x80) ? fg : bg;
++    }
++}
++
++static void __not_in_flash_func(tms_graphics2)(const uint8_t *r, unsigned y, uint8_t *pix)
++{
++    const unsigned tileY = y >> 3;
++    const uint8_t *names = vdp.vram + ((r[2] & 0x0F) << 10) + tileY * 32;
++    // The low bits of registers 3 and 4 mask the name and pick the thirds, as the
++    // chip does (vrEmuTms9918's reading of it).
++    const uint8_t nameMask = ((r[3] & 0x7F) << 3) | 0x07;
++    const unsigned third = ((tileY & 0x18) >> 3) & (r[4] & 0x03);
++    const unsigned offset = third << 11;
++    const uint8_t *patterns = vdp.vram + ((r[4] & 0x04) << 11) + offset + (y & 7);
++    const uint8_t *colours = vdp.vram + ((r[3] & 0x80) << 6) + (offset & ((r[3] & 0x60) << 6)) + (y & 7);
++    for (unsigned tx = 0; tx < 32; tx++) {
++        unsigned at = (names[tx] & nameMask) * 8;
++        uint8_t bits = patterns[at];
++        uint8_t colour = colours[at];
++        uint8_t fg = tms_fg(r, colour), bg = tms_bg(r, colour);
++        for (unsigned b = 0; b < 8; b++, bits <<= 1)
++            *pix++ = (bits & 0x80) ? fg : bg;
++    }
++}
++
++static void __not_in_flash_func(tms_text)(const uint8_t *r, unsigned y, uint8_t *pix)
++{
++    const uint8_t *names = vdp.vram + ((r[2] & 0x0F) << 10) + (y >> 3) * 40;
++    const uint8_t *patterns = vdp.vram + ((r[4] & 0x07) << 11) + (y & 7);
++    const uint8_t bg = tms_backdrop(r), fg = tms_fg(r, r[7]);
++    for (unsigned i = 0; i < 8; i++)
++        pix[i] = pix[TMS_W - 8 + i] = bg;
++    pix += 8;
++    for (unsigned tx = 0; tx < 40; tx++) {
++        uint8_t bits = patterns[names[tx] * 8];
++        for (unsigned b = 0; b < 6; b++, bits <<= 1)
++            *pix++ = (bits & 0x80) ? fg : bg;
++    }
++}
++
++static void __not_in_flash_func(tms_multicolour)(const uint8_t *r, unsigned y, uint8_t *pix)
++{
++    const unsigned tileY = y >> 3;
++    const uint8_t *names = vdp.vram + ((r[2] & 0x0F) << 10) + tileY * 32;
++    const uint8_t *patterns = vdp.vram + ((r[4] & 0x07) << 11) + ((y >> 2) & 1) + (tileY & 3) * 2;
++    for (unsigned tx = 0; tx < 32; tx++, pix += 8) {
++        uint8_t colour = patterns[names[tx] * 8];
++        uint8_t fg = tms_fg(r, colour), bg = tms_bg(r, colour);
++        pix[0] = pix[1] = pix[2] = pix[3] = fg;
++        pix[4] = pix[5] = pix[6] = pix[7] = bg;
++    }
++}
++
++// TMS line y (0..191) as 256 colour numbers, 1..15 (0 only where the backdrop is 0).
++static void __not_in_flash_func(tms_line)(unsigned y, uint8_t *pix)
++{
++    uint8_t r[8];
++    for (unsigned i = 0; i < 8; i++)
++        r[i] = vdp.reg[i];
++    if (y == 0)
++        tmsFrameFifth = false;
++    if (!(r[1] & 0x40)) {           // blanked: the backdrop, and no sprites
++        for (unsigned i = 0; i < TMS_W; i++)
++            pix[i] = tms_backdrop(r);
++        return;
++    }
++    if (r[0] & 0x02) {
++        tms_graphics2(r, y, pix);
++    } else {
++        switch ((r[1] >> 3) & 3) {
++        case 1:
++            tms_multicolour(r, y, pix);
++            break;
++        case 2:
++            tms_text(r, y, pix);
++            return;                 // no sprites in Text mode
++        default:
++            tms_graphics1(r, y, pix);
++            break;
++        }
++    }
++    tms_sprites(r, y, pix);
++}
++
++#endif // _TMS9918_RENDER_H_
+diff -ruN -x .git a/ts1500_probe.h b/ts1500_probe.h
 --- a/ts1500_probe.h	1969-12-31 19:00:00
 +++ b/ts1500_probe.h	2026-12-11 14:35:28
 @@ -0,0 +1,27 @@
