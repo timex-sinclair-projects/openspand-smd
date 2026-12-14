@@ -226,10 +226,13 @@ shows WRX hi-res (Dungeon of Ymir, once OpenSpand's own settings are right for i
   video output stays black and white. The setting sits after the settings checksum, so
   saved settings from earlier builds still load. The colour arithmetic is in
   `chroma.h`, tested on the host; `firmware/chromatest` has the test and a ZX81 test
-  program, which looks right in ZEsarUX. Not yet run on a card, and not tried: WRX
-  hi-res with colour, and colour files for existing games loaded from the microSD.
+  program, which looks right in ZEsarUX and on a TS1000 (hdmi-20, 2026-12-14: both
+  screens as described, borders included; the config menu shows K beside 9, and saved
+  settings still load). Not yet tried: WRX hi-res with colour, and colour files for
+  existing games loaded from the microSD.
   With the TMS9918A's VRAM and ROM images as well, hdmi-20 leaves about 12K of RAM free
-  (hdmi-19 left 45K); nothing in the firmware allocates at run time.
+  (hdmi-19 left 45K); nothing in the firmware allocates at run time. On that TS1000
+  hdmi-20 also ran JB-DEMO under the TMS ROM at 16-48K, as hdmi-19 did.
 - **Video PIO**: GPIO base 16, with `.define Z80_CLK 40`. Pioasm stores that as 8 and
   `pio_add_program()` turns it into index 24 of the window. Don't write 24 in the source:
   the loader would turn it into GPIO24, which is A11. After editing the `.pio` file,

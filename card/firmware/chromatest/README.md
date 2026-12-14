@@ -36,7 +36,9 @@ HDMI only.
   apart from the border, which ZEsarUX doesn't draw in colour. ZEsarUX also turns
   Chroma on by itself when a program reads port 7FEFh, so there it never shows the
   "no colour" message.
-- **On the card**: not yet.
+- **On the card** (TS1000, hdmi-20, 2026-12-14): both screens as described, on HDMI,
+  border colours included. The same build still runs the TMS9918A mode: JB-DEMO under
+  the TMS ROM at 16-48K.
 
 ## Building
 
