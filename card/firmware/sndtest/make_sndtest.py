@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build SNDTEST.P, a ZX81 program that tests OpenSpand's sound: each ZON X-81
-chip on its own, both together, and the Lambda beeper.
+chip on its own, both together, the Lambda beeper, stereo position, the
+envelope generator, and the samples OpenSpand takes on register 15.
 
 The machine code is sndtest.asm, assembled with z80asm (brew install z80asm),
 and sits in line 10's REM after a one-byte MODE that the BASIC menu POKEs.
@@ -25,7 +26,7 @@ CHARS.update({chr(ord('A') + i): 0x26 + i for i in range(26)})
 
 TOKENS = {'USR': 0xD4, 'THEN': 0xDE, 'SLOW': 0xE4, 'FAST': 0xE5, 'REM': 0xEA,
           'GOTO': 0xEC, 'INPUT': 0xEE, 'POKE': 0xF4, 'PRINT': 0xF5,
-          'RAND': 0xF9, 'IF': 0xFA, 'CLS': 0xFB}
+          'RAND': 0xF9, 'IF': 0xFA, 'CLS': 0xFB, 'PAUSE': 0xF2}
 
 NEWLINE, NUMBER = 0x76, 0x7E
 PROG = 0x407D          # first program line, just after the system variables
@@ -90,13 +91,33 @@ def build(code):
         line(60, 'PRINT', ('str', '2  CHIP 1, 660 HZ')),
         line(70, 'PRINT', ('str', '3  BOTH CHIPS')),
         line(80, 'PRINT', ('str', '4  BEEPER, 880 HZ FOR 2 SEC')),
+        line(82, 'PRINT', ('str', '5  CHIP 0 LEFT, CENTRE, RIGHT')),
+        line(84, 'PRINT', ('str', '6  SAMPLES ON REGISTER 15')),
+        line(86, 'PRINT', ('str', '7  ENVELOPE, 453 HZ SAWTOOTH')),
         line(90, 'PRINT', ('str', '0  QUIET')),
         line(100, 'INPUT', 'A'),
+        line(105, 'IF', 'A=', 5, 'THEN', 'GOTO', 200),
         line(110, 'IF', 'A=', 4, 'THEN', 'FAST'),
+        line(115, 'IF', 'A=', 6, 'THEN', 'FAST'),
         line(120, 'POKE', MODE, ',A'),
         line(130, 'RAND', 'USR', CODE),
         line(140, 'SLOW'),
         line(150, 'GOTO', 100),
+        # 5: chip 0's tone, channel A moved with POKE 17,position: POKE 16,50
+        line(200, 'POKE', MODE, ',', 1),
+        line(210, 'RAND', 'USR', CODE),
+        line(220, 'POKE', 17, ',', 0),
+        line(230, 'POKE', 16, ',', 50),
+        line(240, 'PAUSE', 120),
+        line(250, 'POKE', 17, ',', 127),
+        line(260, 'POKE', 16, ',', 50),
+        line(270, 'PAUSE', 120),
+        line(280, 'POKE', 17, ',', 254),
+        line(290, 'POKE', 16, ',', 50),
+        line(300, 'PAUSE', 120),
+        line(310, 'POKE', 17, ',', 127),
+        line(320, 'POKE', 16, ',', 50),
+        line(330, 'GOTO', 100),
     ]
     assert lines[0][4] == TOKENS['REM'] and PROG + 5 == MODE
     program = b''.join(lines)

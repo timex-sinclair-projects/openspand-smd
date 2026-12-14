@@ -9,6 +9,12 @@ The feature list comes from upstream's manual for 0.51.4
 from what the card changes. Where the card has no hardware for an upstream feature, the
 plan says so in [Not on this card](#not-on-this-card) instead of testing it.
 
+**Test programs.** Where a step can be run by a ZX81 program, the program is named in the
+step (in capitals, such as MAPTEST). They are in
+[firmware/featuretests](firmware/featuretests/README.md), plus SNDTEST and MEMTEST in
+their own folders. Copy the `.P` files to the microSD and `LOAD "NAME"`; each runs by
+itself and says what it expects.
+
 ## How to run it
 
 - **Machines.** A TS1000 is the reference. Repeat the starred (★) tests on the TS1500 and,
@@ -62,10 +68,10 @@ Run `firmware/bringup` on every newly built card, before OpenSpand. Its table in
 |---|---|---|---|
 | 3.1 ★ | K screen and a full screen of text | centred, white, no sparkles | done (TS1000) |
 | 3.2 | ZX81's own video out alongside HDMI | same picture on a TV | |
-| 3.3 | SLOW mode program with movement | no tearing; held through line entry | |
-| 3.4 | FAST mode (e.g. a long calculation) | goes black after ≈100 ms, comes back after | |
+| 3.3 | SLOW mode program with movement (VIDTEST) | no tearing; held through line entry | |
+| 3.4 | FAST mode (VIDTEST's last part) | goes black after ≈100 ms, comes back after | |
 | 3.5 | `firmware/vsynctest` (tight keyboard/OUT loop) | no watchdog reset | done (TS1000) |
-| 3.6 | Video mode menu entry / POKE 16,90–93: normal, inverted, white and black border | HDMI follows each | |
+| 3.6 | Video mode, menu V / POKE 16,90–93: normal, inverted, white and black border (VIDTEST) | HDMI follows each | |
 | 3.7 | Pseudo hi-res program (e.g. a "hi-res" game using the ROM's character rows) | correct | |
 | 3.8 | Displays: two HDMI TVs, a monitor via HDMI-to-DVI cable, an HDMI capture box | picture on each; record which | part (issue 12) |
 | 3.9 | Hot-plug HDMI cable while running | picture returns; ZX81 unaffected | |
@@ -75,14 +81,14 @@ Run `firmware/bringup` on every newly built card, before OpenSpand. Its table in
 
 | # | Test | Pass | Status |
 |---|---|---|---|
-| 4.1 ★ | `M` / `CONFIG "M=..."`: 16K (default), 16-32, 16-48 (`M=H`), 8-40 (`M=L`), 8-64, 16-64 | `PRINT PEEK 16388+256*PEEK 16389` after POKEing RAMTOP; `firmware/memtest` over each block | part |
+| 4.1 ★ | `M` / `CONFIG "M=..."`: 16K (default), 16-32, 16-48 (`M=H`), 8-40 (`M=L`), 8-64, 16-64 | MAPTEST shows the map for each size; `firmware/memtest` over 8000h–BFFFh | part |
 | 4.2 | 1K and 2K (`M=16-17`, `M=8-18`, POKE 16,1/2) | ZX81 behaves as a 1K/2K machine; going there from 16-48 resets | |
-| 4.3 | 8K at 2000h on/off (POKE 16,7/8) | writable only when on | |
-| 4.4 | Bank switching 8–16K (POKE 16,140 with block in POKE 17), blocks 1–31 | each block keeps its own data; >31 ignored | |
+| 4.3 | 8K at 2000h on/off (menu 8, POKE 16,7/8; MAPTEST) | R at 2000h only when on | |
+| 4.4 | Bank switching 8–16K (POKE 17,n then POKE 16,140; BANKTEST, blocks 8–31) | each block keeps its own data; 32 ignored; block 1 comes back | |
 | 4.5 | Mapping survives reset; survives power only after S | | |
-| 4.6 | C000h–FFFFh at 16-40/16-48 (hdmi-19): display echo only | reads FFh, writes lost, programs at 32K+ run | part (TMS only) |
-| 4.7 | M1NOT: "CODE BELOW 48K" / POKE 16,121 with a program running code at 8000h+ | runs (needs a machine with the M1NOT mod) | |
-| 4.8 ★ | TS1500 option O: FROM CARD, FROM TS1500, AUTO | AUTO shows (TS1500) / (CARD) correctly | done |
+| 4.6 | C000h–FFFFh at 16-40/16-48 (hdmi-19): display echo only (MAPTEST) | `-` there: reads FFh, writes lost; programs at 32K+ run | part (TMS only) |
+| 4.7 | M1NOT: menu B "CODE BELOW 48K" / POKE 16,121 with a program running code at 8000h+ | runs (needs a machine with the M1NOT mod) | |
+| 4.8 ★ | TS1500 option O: FROM CARD, FROM TS1500, AUTO | AUTO shows (TS1500) / (CARD) correctly; MAPTEST at 16-48K shows R at 8000h either way | done |
 | 4.9 | TS1500, FROM TS1500: load a program into 8000h–BFFFh and run it | runs | |
 | 4.10 | TS1500 option off at 32K: `memtest` with the card driving all of it | 0 bad bytes | |
 
@@ -96,7 +102,7 @@ Run `firmware/bringup` on every newly built card, before OpenSpand. Its table in
 | 5.4 | `CUSTOM.ROM` 8K and 16K in SD root | loads at power-on and hard reset | part (TMS ROM) |
 | 5.5 | `CUSTOM.OVL` overlay; `CONFIG "X"` and `LOAD "name;X"` disable it until reset | | |
 | 5.6 | CHAR RFSH FROM: chosen ROM vs v649 | characters from the selected source | |
-| 5.7 | Compatible vs Extended (POKE 16,250/251, menu) | GET TIM works only in Extended | |
+| 5.7 | Compatible vs Extended (menu X, POKE 16,250/251; LEDTEST) | interface id 3 and 15; GET TIM works only in Extended | |
 
 ## 6. microSD and file commands
 
@@ -104,10 +110,10 @@ Use FAT12, FAT16 and FAT32 cards, and at least one card ≥ 16 GB.
 
 | # | Test | Pass | Status |
 |---|---|---|---|
-| 6.1 ★ | `LOAD "NAME"`, from a subdirectory, with `;address`, with `:argument` (read back with `ZXPAND "GET PAR"`), with STOP (no auto-run) | | part (plain LOAD) |
-| 6.2 | `SAVE "NAME"`, `SAVE "NAME;start,len"`, `SAVE "+NAME"` (.BAK), `SAVE ">NAME"`, and `CONFIG "O=1/2"` | file on a PC matches; error 8 where documented | |
-| 6.3 | `CAT`, `CAT "DIR"`, `CAT ">DIR"`, `CAT "+NEW"`, wildcards `*` `?`, `CONFIG "D=..."` | | |
-| 6.4 | `ZXPAND` file verbs: OPE/GET FIL, DEL, REN, OPE/GET CAT, `*nnnnn` buffer addresses | | |
+| 6.1 ★ | `LOAD "NAME"`, from a subdirectory, with `;address` (FILETEST), with `:argument` and with STOP (FTARG) | | part (plain LOAD) |
+| 6.2 | `SAVE "NAME"`, `SAVE "NAME;start,len"`, `SAVE "+NAME"` (.BAK), `SAVE ">NAME"` (FILETEST), and `CONFIG "O=1/2"` | file on a PC matches; error 8 where documented | |
+| 6.3 | `CAT`, `CAT "DIR"`, `CAT ">DIR"`, `CAT "+NEW"`, wildcards `*` `?` (FILETEST), `CONFIG "D=..."` | | |
+| 6.4 | `ZXPAND` file verbs: DEL, REN (FILETEST), OPE/GET FIL, OPE/GET CAT, `*nnnnn` buffer addresses | | |
 | 6.5 | Errors: no card (3), missing file (4), bad path (5), bad name (6), locked card (7), exists (8), no MENU.P with auto-boot (9), unformatted (D) | each code shown inverse | |
 | 6.6 | Auto-boot MENU.P with config byte bit 7 set and clear; bit 6 break behaviour | | |
 | 6.7 | Card swap then RESET 1.5 s or POKE 16,150 (remount) | new card's CAT | |
@@ -120,8 +126,8 @@ Use FAT12, FAT16 and FAT32 cards, and at least one card ≥ 16 GB.
 | # | Test | Pass | Status |
 |---|---|---|---|
 | 7.1 ★ | WRX hi-res (menu G / POKE 16,100), a known WRX program | correct on HDMI and TV | done (Dungeon of Ymir, TS1500) |
-| 7.2 | CHR$64 and CHR$128 (POKE 16,101, I register bit 0) | user-defined characters shown | |
-| 7.3 | CHR$/WRX split (POKE 16,102, 8K enabled) | both parts correct | |
+| 7.2 | CHR$64 and CHR$128 (menu G, POKE 16,101, I register bit 0; CHRTEST) | text mirrored in CHR$64; inverse text upside down in CHR$128 | |
+| 7.3 | CHR$/WRX split (POKE 16,102, 8K enabled; CHRTEST for the CHR$ part) | both parts correct | |
 | 7.4 | A hi-res program that doesn't interrupt every line | no half-character shifts | |
 
 ## 8. Sound (over HDMI)
@@ -129,11 +135,11 @@ Use FAT12, FAT16 and FAT32 cards, and at least one card ≥ 16 GB.
 | # | Test | Pass | Status |
 |---|---|---|---|
 | 8.1 ★ | `firmware/sndtest`, dual AY | each chip its own note | done (TS1500) |
-| 8.2 | Dual YM (A / POKE 16,111) | as 8.1, YM envelope shape | |
-| 8.3 | Single AY + Lambda beeper (POKE 16,112) and single YM + beeper (113): read port F5h in a loop | beeper heard, mixed with AY | |
-| 8.4 | Beeper silent in dual mode | | |
-| 8.5 | Stereo position POKE 16,50–55 with POKE 17 0/127/254 | left/centre/right on a stereo TV | |
-| 8.6 | Sampled sound via AY register 15, both chips, up to 25 kHz | clean, left/right correct | |
+| 8.2 | Dual YM (A / POKE 16,111): SNDTEST 1–3, and 7 for the envelope | as 8.1; a 453 Hz buzz from the envelope in both AY and YM modes | |
+| 8.3 | Single AY + Lambda beeper (POKE 16,112) and single YM + beeper (113): SNDTEST 4 | beeper heard, mixed with AY | |
+| 8.4 | Beeper silent in dual mode (SNDTEST 4) | | |
+| 8.5 | Stereo position POKE 16,50–55 with POKE 17 0/127/254 (SNDTEST 5) | left, centre, right on a stereo TV | |
+| 8.6 | Samples written to AY register 15 (SNDTEST 6) | not heard: upstream sends them to the LEDs only (see 11.2) | |
 | 8.7 | A ZON X-81 game for 5 minutes | no dropouts, no drift | part (Zoust) |
 | 8.8 | Sound while LOADing from the microSD | sound continues; load succeeds | |
 | 8.9 | DVI-only monitor | picture, no sound, no loss of sync | |
@@ -142,20 +148,20 @@ Use FAT12, FAT16 and FAT32 cards, and at least one card ≥ 16 GB.
 
 | # | Test | Pass | Status |
 |---|---|---|---|
-| 9.1 ★ | Each preset in menu J (cursor + 0, etc.) with a game | directions and fire act as keys | |
-| 9.2 | `CONFIG "J=udlrf"` and POKE 16,130–134 custom keys, incl. `:` `;` `?` | | |
-| 9.3 | `USR 8190` returns bits 7–3 for up/down/left/right/fire | | |
+| 9.1 ★ | Each preset in menu J (cursor + 0, etc.), with JOYTEST and a game | directions and fire act as keys | |
+| 9.2 | `CONFIG "J=udlrf"` and POKE 16,130–134 custom keys, incl. `:` `;` `?` (JOYTEST shows INKEY$) | | |
+| 9.3 | `USR 8190` returns bits 7–3 for up/down/left/right/fire (JOYTEST reads the same byte) | | |
 | 9.4 | JP1/JP2 open (default) and closed: 5 V on pins 5/7 for a powered pad | | |
-| 9.5 | Red LED (expander GP2) changes don't show in joystick reads | | |
+| 9.5 | Red LED (expander GP2) changes don't show in joystick reads (JOYTEST) | | |
 
 ## 10. Clock, EEPROM, I2C, settings
 
 | # | Test | Pass | Status |
 |---|---|---|---|
-| 10.1 ★ | `ZXPAND "GET TIM"`, `"GET DAT"` (Extended) | correct time and date | |
-| 10.2 | Set the clock with `PUT I2C`; leave the card unpowered 24 h on the CR2032 | time kept within a second or two | |
+| 10.1 ★ | `ZXPAND "GET TIM"`, `"GET DAT"` (Extended; CLKTEST) | correct time and date; CLKTEST reads a sane temperature, so it's a DS3231 | |
+| 10.2 | Set the clock (menu T and D); leave the card unpowered 24 h on the CR2032 | time kept within a second or two; CLKTEST shows no OSF | |
 | 10.3 | Drift over a week | within ±5 ppm (≈3 s) | |
-| 10.4 | EEPROM `PUT I2C` 512–4095, read back; 0–511 left alone | | |
+| 10.4 | EEPROM `PUT I2C` 512–4095, read back; 0–511 left alone (CLKTEST, at 4000) | | |
 | 10.5 | Settings: change every option, S, power off, on | all restored; Chroma byte outside checksum doesn't spoil older saves | |
 | 10.6 | Blank EEPROM (new card) | defaults; O on AUTO | done |
 
@@ -169,17 +175,23 @@ the oscillator or change its trim.
 
 | # | Test | Pass | Status |
 |---|---|---|---|
-| 11.1 | Green in normal running, red in config, both during soft reset | | part |
-| 11.2 | LED modes: blinky (160), linear audio (161), A-law (162) | green follows the right channel only; red on/off | |
-| 11.3 | LED power low/medium/high (170–172) | green changes; red can't (on/off) | |
+| 11.1 | Green in normal running, red in config, both during soft reset; each on and off by command (LEDTEST) | | part |
+| 11.2 | LED modes: blinky (160), linear audio (161), A-law (162); SNDTEST 6 | green breathes once a second in 161 and 162, not in 160; red can't | |
+| 11.3 | LED power low/medium/high (menu P, 170–172; LEDTEST) | green changes; red can't (on/off) | |
 
 ## 12. Config menu
 
 | # | Test | Pass | Status |
 |---|---|---|---|
 | 12.1 ★ | CONFIG button from BASIC, from a running program, from FAST mode | menu on HDMI, takes keys | done (hdmi-10+) |
-| 12.2 | Each key toggles its line; S saves; leaving restarts | | |
+| 12.2 | Each key toggles its line; S saves; Q leaves and restarts | | |
 | 12.3 | 20 entries in a row | menu every time (upstream says it sometimes fails) | |
+
+The menu's keys (upstream's `config_impl.h`, plus the card's O, 9 and K): 8 the 8K at
+2000h, M RAM size, B code below 32K or 48K (M1NOT), A audio mode, G graphics mode, V video
+and border, J joystick, R ROM, C character refresh, P LED power, L LED mode, X extended or
+compatible, O 32-48K RAM (TS1500), 9 TMS9918A, K Chroma 81, D and T set the clock's date
+and time, S save, Q quit and reset.
 
 ## 13. Compatibility
 
@@ -193,10 +205,11 @@ which pass on which machine.
 These upstream features need hardware the card doesn't have. Check that they fail
 cleanly (an error code, not a hang or watchdog reset), and nothing more:
 
-- **Serial port**: `ZXPAND "OPE SER"`, `PUT/GET SER`, ports E3h/EBh, `LOAD "$"`. UART1
-  has no pins; the `$` server is off.
+- **Serial port**: `ZXPAND "OPE SER"`, `PUT/GET SER` (SERTEST), ports E3h/EBh,
+  `LOAD "$"`. UART1 has no pins; the `$` server is off.
 - **MIDI** (`ZXPAND "OPE MID"`): rides on the serial port.
-- **I2S DAC and J4 PWM audio**: sound goes to HDMI instead.
+- **I2S DAC and J4 PWM audio**: sound goes to HDMI instead. Upstream's register-15
+  samples went only to J4 and the LEDs; on the card they reach the green LED alone.
 - **J5 I2C header and the Bluetooth satellite (0x42)**: no I2C header.
 - **USB diagnostics**: the DVI build has no USB stack.
 - **SPI header J6**: upstream has no software for it. Check it's not driven (meter).
