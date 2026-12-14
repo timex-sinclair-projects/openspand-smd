@@ -488,6 +488,9 @@ static const char *trigger_name(uint32_t reason)
            : reason == BT_TRIG_RAM     ? "ram"
            : reason == BT_TRIG_MANUAL  ? "manual"
            : reason == BT_TRIG_STALL   ? "stall"
+           : reason == BT_TRIG_ADDR    ? "addr"
+           : reason == BT_TRIG_WRITE   ? "write"
+           : reason == BT_TRIG_READ    ? "read"
                                        : "none";
 }
 
@@ -942,6 +945,8 @@ static void help(void)
            "                 screen; counts opcode fetches still changing at each of 8\n"
            "                 delays from d in steps of t; then restarts to the console\n"
            "  last           the last soak's result\n"
+           "  at [addr] [d]   hex: trigger 40 is an opcode fetch at addr, 80 a write\n"
+           "                 there, 100 a read (of byte d, if given); no addr: off\n"
            "  arm [m] [y] [o] start a trace of every read cycle; freeze it at the first\n"
            "                 trigger in mask m (hex: 1 frame counts changed, 2 odd line,\n"
            "                 4 restart, 8 opcode from RAM, 20 no frames)\n"
@@ -1011,6 +1016,14 @@ static void handle(char *line)
         cmd_fill(args);
     } else if (!strcmp(line, "peek")) {
         cmd_peek(args);
+    } else if (!strcmp(line, "at")) {
+        unsigned addr = 0x10000, data = 0x100;
+        if (args)
+            sscanf(args, "%x %x", &addr, &data);
+        bt_trigger.data = data;
+        bt_trigger.addr = addr;
+        printf("AT %x %x: trigger 40 fires on an opcode fetch there, 80 on a write,"
+               " 100 on a read (of that byte, if below 100)\n", addr, data);
     } else if (!strcmp(line, "boot")) {
         trace_stop();
         cmd_stop();
