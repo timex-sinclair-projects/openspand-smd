@@ -249,7 +249,11 @@ shows WRX hi-res (Dungeon of Ymir, once OpenSpand's own settings are right for i
   on HDMI, BASIC runs, and `RAND USR 7881`, `7804` and `7868` work). Built with
   `firmware/vdprom/make_tmsrom.py`, the ROM also has `LOAD "NAME"` from the microSD,
   through a small loader in the printer EPROM's empty space (on that TS1000, Nachbaur's
-  PX-DEMO loads and runs). hdmi-18 also has
+  PX-DEMO loads and runs). From hdmi-19, with 16-40K or 16-48K of RAM, C000h..FFFFh
+  answers only opcode fetches (the display file at D_FILE+8000h): reads give FFh and
+  writes go nowhere, where the card had mirrored 4000h..7FFFh for all of them. JoBasic
+  keeps data above RAMTOP, and the mirror froze JB-DEMO; with hdmi-19 it runs (TS1000,
+  2026-12-14). hdmi-18 also has
   the VSYNC watchdog fix from `claude/card-vsync-watchdog`, as the TMS ROM reads the
   keyboard and writes 3Fh every frame. `firmware/vdptest` tests the ports
   from the Z80: on a ZX81

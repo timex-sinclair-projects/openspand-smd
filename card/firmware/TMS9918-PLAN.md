@@ -269,7 +269,10 @@ copies the counts. No locks on the bus path.
    `vdprom/make_tmsrom.py` builds `custom.rom` from the EPROM dumps; no firmware change.
    A merge would have meant moving seven of the ZXpand ROM's 21 patches that collide
    with Ea's. In the model all of Nachbaur's programs load; on a TS1000 PX-DEMO loads
-   and runs. Only LOAD: no SAVE or catalogue.
+   and runs. Only LOAD: no SAVE or catalogue. JB-DEMO needed a firmware fix (hdmi-19,
+   2026-12-14): at 16-48K the card had mirrored C000h..FFFFh onto 4000h..7FFFh for every
+   access, and JoBasic's sprite table at RAMTOP+4 landed on the system variables. Now
+   only opcode fetches go there; reads give FFh, writes are dropped. JB-DEMO then runs.
 6. **README and notes.** As for earlier features: what was tried, on which machines,
    and when.
 

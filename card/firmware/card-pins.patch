@@ -1461,7 +1461,41 @@ diff -ruN -x .git a/globals_impl.h b/globals_impl.h
      }
  
      overlay_rom_set();
-@@ -565,6 +573,36 @@
+@@ -490,6 +498,16 @@
+             memBlockMirrorMask[5] = memBlockMirrorMask[1];
+             memBlockMirrorMask[6] = memBlockMirrorMask[2];
+             memBlockMirrorMask[7] = memBlockMirrorMask[3];
++
++            // OpenSpand Card: past 16K of RAM nothing answers at C000h..FFFFh but an
++            // opcode fetch, which z80_opcode_at sends to 4000h..7FFFh (the display
++            // file runs at D_FILE + 8000h). Reads give FFh, writes go nowhere. Only a
++            // 16K pack shows its RAM there. JoBasic (TMS9918A) keeps its sprite table
++            // above RAMTOP: at C004h in 16-48K, mirrored onto the system variables.
++            memRead[6] = memRead[7] = noMemory;
++            memWrite[6] = memWrite[7] = romWriteProtect;
++            memRfshRead[6] = memRfshRead[7] = noMemory;
++            memBlockMirrorMask[6] = memBlockMirrorMask[7] = 0;
+             break;
+         default:
+         case (32):
+@@ -527,6 +545,16 @@
+             memBlockMirrorMask[5] = 8191;
+             memBlockMirrorMask[6] = memBlockMirrorMask[2];
+             memBlockMirrorMask[7] = memBlockMirrorMask[3];
++
++            // OpenSpand Card: past 16K of RAM nothing answers at C000h..FFFFh but an
++            // opcode fetch, which z80_opcode_at sends to 4000h..7FFFh (the display
++            // file runs at D_FILE + 8000h). Reads give FFh, writes go nowhere. Only a
++            // 16K pack shows its RAM there. JoBasic (TMS9918A) keeps its sprite table
++            // above RAMTOP: at C004h in 16-48K, mirrored onto the system variables.
++            memRead[6] = memRead[7] = noMemory;
++            memWrite[6] = memWrite[7] = romWriteProtect;
++            memRfshRead[6] = memRfshRead[7] = noMemory;
++            memBlockMirrorMask[6] = memBlockMirrorMask[7] = 0;
+             break;
+         case (48):
+             // 16-64k ram region
+@@ -565,6 +593,36 @@
              memBlockMirrorMask[7] = 8191;
              break;
      }
@@ -1498,7 +1532,7 @@ diff -ruN -x .git a/globals_impl.h b/globals_impl.h
  }
  
  void gfx_mode_set(uint8_t wantedMode)
-@@ -629,6 +667,15 @@
+@@ -629,6 +687,15 @@
      {   // default to the 649 ROM if invalid value
          refreshFrom649Rom = 1;
      }
@@ -1514,7 +1548,7 @@ diff -ruN -x .git a/globals_impl.h b/globals_impl.h
      rom_ram_set(true, romUsed, ramLowSize, ramSize);
      gfx_mode_set(gfxMode);
      joy_mode_set(joyMode);
-@@ -1292,6 +1339,7 @@
+@@ -1292,6 +1359,7 @@
      }
      else
      {
@@ -1522,7 +1556,7 @@ diff -ruN -x .git a/globals_impl.h b/globals_impl.h
          if (*p == '$')
          {
              uart_init(zxSerialUart, 38400);
-@@ -1302,6 +1350,7 @@
+@@ -1302,6 +1370,7 @@
              ret = 0x40;
              sb = 0;
          }
@@ -2567,6 +2601,28 @@ diff -ruN -x .git a/reset_impl.h b/reset_impl.h
  
  #endif // _RESET_IMPL_H_
 \ No newline at end of file
+diff -ruN -x .git a/roms.h b/roms.h
+--- a/roms.h	2026-11-14 03:58:47
++++ b/roms.h	2026-12-14 04:05:31
+@@ -34,6 +34,7 @@
+ extern uint8_t overlayRom [];
+ extern uint8_t v649Rom [];
+ extern uint8_t romWriteProtect [];
++extern uint8_t noMemory [];
+ extern uint16_t customRomSize;
+ extern uint16_t romSize;
+ 
+diff -ruN -x .git a/roms_impl.h b/roms_impl.h
+--- a/roms_impl.h	2026-11-14 03:58:47
++++ b/roms_impl.h	2026-12-14 04:05:31
+@@ -43,6 +43,7 @@
+ uint8_t overlayRom [16384];
+ uint8_t v649Rom [8192];
+ uint8_t romWriteProtect [8192]; // Write here, never read, fast way to get write protected ROM
++uint8_t noMemory [1] = {0xFF};  // OpenSpand Card: what a read finds where nothing answers (in RAM: core 1 serves it)
+ uint16_t customRomSize;
+ uint16_t romSize;
+ 
 diff -ruN -x .git a/src/rom/zx81rom_config.asm b/src/rom/zx81rom_config.asm
 --- a/src/rom/zx81rom_config.asm	2026-12-11 04:50:33
 +++ b/src/rom/zx81rom_config.asm	2026-12-11 14:35:28

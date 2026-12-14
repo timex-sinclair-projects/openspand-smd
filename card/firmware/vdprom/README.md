@@ -49,7 +49,15 @@ as with the ZXpand ROM. There is no SAVE, no `LOAD ""`, and no catalogue.
 Nachbaur's TI Video Software, from the .P files:
 
 - PX-DEMO and JB-DEMO start by themselves. JB-DEMO is 22K, up to 9736h, so set the card
-  to 32K RAM (16-48K).
+  to 32K RAM (16-48K), and use hdmi-19 or later. JoBasic keeps its sprite table at
+  RAMTOP+4 and reads it back into VRAM. At 16-48K that is C004h. Up to hdmi-18 the card
+  mirrored all of C000h..FFFFh onto 4000h..7FFFh there, so the table landed on the system
+  variables and JB-DEMO froze. From hdmi-19, past 16K of RAM, C000h..FFFFh answers only
+  opcode fetches, sending them to 4000h..7FFFh so the display file runs at D_FILE+8000h.
+  Reads there give FFh, which hides every sprite, and writes go nowhere. At 16-64K the TMS
+  ROM sets RAMTOP to FFFFh, the table wraps to 0003h, and the sprites are drawn from ROM
+  bytes: a pink smudge under "for JLO TI Video" (the model draws it too). The TS1000 also
+  gave stray resets at 16-64K, not yet explained.
 - PX-CORE and JB-CORE ask for a border colour and where to keep their code. YEAR calls
   PX-CORE's code (`USR M2`), so it needs PX-CORE set up first: on its own it stops with
   2/630.
@@ -63,6 +71,11 @@ Code kept above 8000h gets its NMIs late while it runs (`../TMS9918-PLAN.md`, Ri
 `LOAD "PX-DEMO"` loads from the microSD and runs. It boots to the K cursor on HDMI. `PRINT "HI"` prints HI with report 0/0, and the three
 commands above all work. That TS1000's keys 1 to 5 were broken, so the numbers were typed
 as sums (`POKE 8*806+9976,79`, `RAND USR (7887-6)`, `RAND USR (6+7798)`).
+
+## Result, 2026-12-14 (TS1000, hdmi-19)
+
+`LOAD "JB-DEMO"` at 16-48K loads, shows JoBasic's title, then the 64-column welcome
+screen, with no stray sprites. With hdmi-18 it froze after the title.
 
 ## In a Z80 model
 
