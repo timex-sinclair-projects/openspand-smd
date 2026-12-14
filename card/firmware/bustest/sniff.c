@@ -9,7 +9,7 @@
 #include "hardware/structs/systick.h"
 #include "pico/platform.h"
 
-bt_trigger_t bt_trigger;
+bt_trigger_t bt_trigger = {.addr = 0x10000, .data = 0x100};
 
 #define CB(pin) (1u << ((pin) - 32)) // a control line in gpio_hi_in
 #define HI()    (sio_hw->gpio_hi_in)
@@ -84,6 +84,8 @@ void __not_in_flash_func(bt_sniffer)(void)
                         jumps += addr != df_next;
                         df_next = addr + 1;
                     }
+                    if (addr == bt_trigger.addr)
+                        fire(BT_TRIG_ADDR, st->frames, ints, addr, op & 0xFF);
                     if (addr == 0x0066)
                         nmis++;
                     else if (addr == 0x0000) {
@@ -99,6 +101,23 @@ void __not_in_flash_func(bt_sniffer)(void)
                 while (HI() & CB(Z80_RFSH)) {}
                 while (!(HI() & CB(Z80_RFSH))) {}
             }
+        } else if (!(c & (CB(Z80_MREQ) | CB(Z80_WR)))) {
+            // a memory write: the byte is on the bus from before WR falls
+            uint32_t in = sio_hw->gpio_in;
+            if (addr_of(in) == bt_trigger.addr &&
+                (bt_trigger.data > 0xFF || (in & 0xFF) == bt_trigger.data))
+                fire(BT_TRIG_WRITE, st->frames, ints, addr_of(in), in & 0xFF);
+            while (!(HI() & CB(Z80_MREQ))) {}
+        } else if (!(c & (CB(Z80_MREQ) | CB(Z80_RD)))) {
+            // a memory read: the byte is the last reading before MREQ rises
+            uint32_t in = sio_hw->gpio_in, last;
+            do {
+                last = sio_hw->gpio_in;
+                c = HI();
+            } while (!(c & CB(Z80_MREQ)));
+            if (addr_of(in) == bt_trigger.addr &&
+                (bt_trigger.data > 0xFF || (last & 0xFF) == bt_trigger.data))
+                fire(BT_TRIG_READ, st->frames, ints, addr_of(in), last & 0xFF);
         } else if (!(c & CB(Z80_IORQ))) {
             if (!(c & CB(Z80_RD))) {
                 if (!(sio_hw->gpio_in & 1u << Z80_A0) && !nmi_on)

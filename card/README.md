@@ -210,12 +210,13 @@ shows WRX hi-res (Dungeon of Ymir, once OpenSpand's own settings are right for i
   TS1500 shows `AUTO (TS1500)`, and on AUTO the card is off the bus in both halves.
   Moved to a TS1000, the same card shows `AUTO (CARD)`. Not yet done: a program
   loaded into that RAM.
-- **Chroma 81 colour** (hdmi-14): the card can colour its HDMI picture the way
+- **Chroma 81 colour** (hdmi-20): the card can colour its HDMI picture the way
   Paul Farrow's [Chroma 81](http://www.fruitcake.plus.com/Sinclair/ZX81/Chroma/ChromaInterface.htm)
   interface does, so programs written for it, and existing games given its colour
   tables, show in colour. The config menu line `K: CHROMA 81 COLOUR` turns it on; it
-  starts off. With it on, C000h..FFFFh is 16K of colour RAM, in place of the mirror of
-  4000h..7FFFh (or the top of 48K) that the RAM size puts there. Port 7FEFh takes the
+  starts off. With it on, C000h..FFFFh is 16K of colour RAM, in place of what the RAM
+  size puts there: the mirror of 4000h..7FFFh at 16K, nothing at 16-40K and 16-48K
+  (from hdmi-19), the top of 48K at 16-64K. Port 7FEFh takes the
   mode and border colour, and reads back with bit 5 low. Character code mode colours
   each pixel row of each character from a table at C000h; attribute file mode colours
   each cell from C000h | D_FILE + n. Core 1 looks up the colours of each display byte
@@ -227,6 +228,8 @@ shows WRX hi-res (Dungeon of Ymir, once OpenSpand's own settings are right for i
   `chroma.h`, tested on the host; `firmware/chromatest` has the test and a ZX81 test
   program, which looks right in ZEsarUX. Not yet run on a card, and not tried: WRX
   hi-res with colour, and colour files for existing games loaded from the microSD.
+  With the TMS9918A's VRAM and ROM images as well, hdmi-20 leaves about 12K of RAM free
+  (hdmi-19 left 45K); nothing in the firmware allocates at run time.
 - **Video PIO**: GPIO base 16, with `.define Z80_CLK 40`. Pioasm stores that as 8 and
   `pio_add_program()` turns it into index 24 of the window. Don't write 24 in the source:
   the loader would turn it into GPIO24, which is A11. After editing the `.pio` file,
@@ -248,6 +251,8 @@ shows WRX hi-res (Dungeon of Ymir, once OpenSpand's own settings are right for i
   everything. The `$` serial file server is off, as it would wait until the watchdog
   reset the card.
 - **Sound**: goes out as HDMI audio (see Sound, below).
+- **TMS9918A** (from hdmi-14): an emulation of John Oliger's TMS9918A video board, with
+  the picture over HDMI. See TMS9918A, below.
 
 Upstream's 0.51.4 release was built with arduino-pico 6.3.2 for "Olimex Pico2XL" at -O3.
 Unpatched upstream built that way gives a UF2 the same size as the release (410,112
@@ -316,7 +321,12 @@ The DVI code is in `dvi_impl.h` ([issue 12](https://github.com/timex-sinclair-pr
   with a register write rather than `irq_set_pending`. A frame only
   counts if it held at least 256 pixel bytes: in
   FAST mode the ROM still starts and ends VSYNC for each keyboard scan, and the empty
-  frames between would otherwise flash. (A test on frame length failed on a TS1500.) After six output frames (100 ms) with
+  frames between would otherwise flash. (A test on frame length failed on a TS1500.)
+  Such a frame only clears the buffer if something was drawn in it since its last
+  clear. A program that reads the keyboard and OUTs in a tight loop, as sound routines
+  do, ends tens of thousands of them a second, and clearing 9,600 bytes for each kept
+  core 0 busy until the watchdog reset the card and with it the computer (TS1000,
+  2026-12-13; `firmware/vsynctest`). After six output frames (100 ms) with
   no new ZX81 frame, as in FAST mode, the output goes black, as a TV does with no
   picture. Shorter gaps, such as the ROM's pause when a line is entered in SLOW mode,
   hold the last frame. HSTX's own 1-bit mode was tried first in
@@ -362,6 +372,88 @@ takes that; a DVI-only monitor would show the picture and stay silent.
 Tested: a ZON X-81 program (Zoust) on a TS1500 sounds right, and each sound chip plays
 its own note in `firmware/sndtest` (2026-12-11, dual AY mode). Not yet tried: the Lambda
 beeper modes, and long sound with SD loading at once.
+
+### TMS9918A
+
+From hdmi-14 the card emulates John Oliger's TMS9918A video board (SyncWare News, 1986),
+and from hdmi-18 it also serves Fred Nachbaur's ROM for it. Software for the board then
+runs on a ZX81 or TS1000 with no hardware added, and the TMS picture goes out over HDMI.
+The design and the reasoning are in `firmware/TMS9918-PLAN.md`.
+
+To run Nachbaur's software:
+
+1. Build `custom.rom` from the EPROM dumps with `firmware/vdprom/make_tmsrom.py` and copy
+   it to the microSD, with the programs' .P files. The ROMs are not in this repository.
+2. In the config menu, turn option **9** on (`9: TMS9918A ON (PORTS 3F 7F)`), choose
+   `R: ROM CUSTOM`, and set the RAM to 16-48K (JB-DEMO is 22K, and BOOT sets RAMTOP to
+   A5BEh). Save with S.
+3. Reset. The K cursor comes up on HDMI, white on black. `LOAD "NAME"` loads `NAME.P`
+   from the microSD. A program too big for the RAM gives report 4/0. JB-DEMO needs
+   16-48K to load, and PX-DEMO to run (its picture string is 12K).
+
+How to use the ROM, program the VDP and run each of Nachbaur's programs is in
+`firmware/vdprom/GUIDE.md`.
+
+What each build added:
+
+| Build | Added | Notes |
+|---|---|---|
+| hdmi-14 | Ports 3Fh (VRAM data) and 7Fh (control, status), 16K of VRAM, a 60 Hz frame flag | `firmware/vdptest` |
+| hdmi-15 | The frame flag counted at most once per HDMI frame | a guard; it changed nothing |
+| hdmi-16 | The picture: Graphics I and II, Text, Multicolor, sprites, 5S and C; config option 9 | `firmware/vdppic` |
+| hdmi-17 | The frame interrupt as an NMI, made by answering an opcode fetch with `CALL 0066h` | `firmware/vdpnmi`, `firmware/vdpload` |
+| hdmi-18 | The board's ROM as ROM CUSTOM, and its FDh latch; the VSYNC watchdog fix from `claude/card-vsync-watchdog` | `firmware/vdprom` |
+| hdmi-19 | Past 16K of RAM, C000h..FFFFh answers only opcode fetches | `firmware/vdprom` |
+
+The card answers only ports 3Fh, 7Fh and FDh exactly. The board answered every port with
+A7 low, and IN from any port with A1 low, which would take OpenSpand's own 07h, 0Fh and
+1Fh.
+
+The ROM latch works as on the board: after IN from FDh, 1E00h..1FFFh is the
+Sinclair ROM's character set, and after OUT to FDh (and at reset) it is the EPROM's own
+code. The ROM reads the characters through it to load the VDP's patterns.
+
+hdmi-19 changed the memory map for all software, not just the TMS9918A. With 16-40K or
+16-48K of RAM, opcode fetches at C000h..FFFFh still go to 4000h..7FFFh, so the display
+file runs at D_FILE+8000h. Reads there now give FFh and writes go nowhere. Before, the
+card mirrored 4000h..7FFFh for every access there, which only a 16K pack does. JoBasic
+keeps its sprite table above RAMTOP, so the mirror put it on the system variables.
+
+Tried:
+
+| Date | Machine | Build | Test | Result |
+|---|---|---|---|---|
+| 2026-12-12 | ZX81 (50 Hz) | hdmi-14, 15 | VDPTEST: all 16K of VRAM, the frame flag | 0 bad bytes in 9 passes; the flag at 60 Hz |
+| 2026-12-12 | ZX81 (50 Hz) | hdmi-16 | VDPPIC: the test card | as expected; longest line 34 µs, none late; status E4h |
+| 2026-12-13 | TS1000 | hdmi-17 | VDPNMI: NMIs, HALT, IE on and off | all pass; 120 NMIs in 120 frames |
+| 2026-12-13 | TS1000 | hdmi-17 | VDPLOAD, timed by a listening card | the NMI path adds nothing seen; about 23,000 NMIs, no fetch broken |
+| 2026-12-13 | TS1000 | hdmi-18 | The TMS ROM | boots to the K cursor; BASIC and `RAND USR 7881`, `7804`, `7868` work |
+| 2026-12-13 | TS1000 | hdmi-18 | `LOAD "PX-DEMO"` | loads and runs |
+| 2026-12-13 | TS1000 | hdmi-18 | `LOAD "JB-DEMO"` at 16-48K | froze after JoBasic's title |
+| 2026-12-14 | TS1000 | hdmi-18 | The TMS ROM at 16-64K | brief RESET pulses now and then, even left alone at the K cursor |
+| 2026-12-14 | TS1000 | hdmi-19 | `LOAD "JB-DEMO"` at 16-64K | runs, with sprites drawn from ROM bytes: a pink smudge |
+| 2026-12-14 | TS1000 | hdmi-19 | `LOAD "JB-DEMO"` at 16-48K | runs, with no stray sprites |
+| 2026-12-14 | TS1000 | hdmi-19 | `LOAD "JB-DEMO"` at 16K | black screen: 22K doesn't fit. The loader now gives report 4/0 (model only) |
+
+The ZX81 on the bench turned out to be set for 50 Hz (MARGIN 55, 50.2 frames a second on
+a listening card). In a Z80 model against the card's own code (`firmware/vdprom`), all of
+Nachbaur's programs load, and PX-DEMO, JB-DEMO and JB-CORE start.
+
+Not yet tried, or not working:
+
+- A TS1500. Its own RAM at 8000h..BFFFh isn't the card's, so code run there gets its
+  NMIs late.
+- Code above 8000h. The NMI only goes in at fetches below 8000h, so it waits while code
+  runs up there (`firmware/TMS9918-PLAN.md`, Risks).
+- 16-64K with the TMS ROM: the TS1000 gave brief RESET pulses, not yet explained. At
+  16-64K the ROM sets RAMTOP to FFFFh, and JoBasic's sprite table wraps to 0003h, in the
+  ROM. A real 64K machine would show the same sprites.
+- No SAVE, `LOAD ""` or catalogue under the TMS ROM.
+- Eb's printer code, with a printer: not tried. The `-A` builds of MEMOTEXT read a
+  printer at 3Fh, which is the VDP on the card, as it was on the board without its A7
+  mod.
+- PX-CORE, JB-CORE, YEAR and BOOT on the computer.
+- Bus timing of IN 3Fh and 7Fh, not swept with a listening card.
 
 ## Regenerating
 

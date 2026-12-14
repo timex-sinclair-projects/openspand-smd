@@ -59,18 +59,22 @@ def command(port, text, timeout):
     return lines
 
 
-def watch(port, path, mask, now, timeout):
+def watch(port, path, mask, now, timeout, addr=None):
     """Arm the trace, wait for a trigger (or force one), and save the dump to path."""
     import serial  # pyserial
 
+    left = [b""]  # what came after the last match: the next wait starts with it
+
     def until(ser, end, seconds, echo):
-        data = b""
+        data = left[0]
         deadline = time.time() + seconds
         while time.time() < deadline:
-            chunk = ser.read(65536)
+            chunk = b"" if end in data else ser.read(65536)
             data += chunk
             if end in data:
-                return data
+                at = data.index(end) + len(end)
+                left[0] = data[at:]
+                return data[:at]
             if echo and chunk:
                 sys.stderr.write(".")
                 sys.stderr.flush()
@@ -80,6 +84,10 @@ def watch(port, path, mask, now, timeout):
         ser.write(b"\r")
         time.sleep(0.3)
         ser.reset_input_buffer()
+        if addr is not None:
+            ser.write(f"at {addr.replace(',', ' ')}\r".encode())
+            if until(ser, b"AT ", 5, False) is None:
+                sys.exit("no answer to 'at'")
         ser.write(f"arm {mask}\r".encode())
         armed = until(ser, b"TRACE state=", 5, False)
         if armed is None:
@@ -95,6 +103,7 @@ def watch(port, path, mask, now, timeout):
             sys.exit("no trigger in that time: the trace is still armed")
         time.sleep(0.5)
         ser.reset_input_buffer()
+        left[0] = b""
         ser.write(b"dump\r")
         dump = until(ser, b"\nEND", 120, True)
         sys.stderr.write("\n")
@@ -242,7 +251,10 @@ def main():
     w = sub.add_parser("watch", help="arm the trace, wait for its trigger, save the dump")
     w.add_argument("file")
     w.add_argument("--mask", default="27", help="triggers, hex: 1 frame counts changed, "
-                   "2 odd line, 4 restart, 8 opcode from RAM, 20 no frames")
+                   "2 odd line, 4 restart, 8 opcode from RAM, 20 no frames, 40 opcode at --addr, "
+                   "80 write to --addr, 100 read of --addr")
+    w.add_argument("--addr", help="hex: the address for triggers 40 and 80, and for 80 "
+                   "optionally ,byte: 4004,DF")
     w.add_argument("--now", action="store_true", help="freeze at once: no trigger wanted")
     w.add_argument("--timeout", type=float, default=600)
     t = sub.add_parser("table", help="print the tables for a saved sweep")
@@ -262,7 +274,9 @@ def main():
     if args.what == "watch":
         if not re.fullmatch(r"[0-9a-fA-F]+", args.mask):
             sys.exit("--mask is hex")
-        watch(port, args.file, "0" if args.now else args.mask, args.now, args.timeout)
+        if args.addr and not re.fullmatch(r"[0-9a-fA-F]{1,4}(,[0-9a-fA-F]{1,2})?", args.addr):
+            sys.exit("--addr is hex: addr or addr,byte")
+        watch(port, args.file, "0" if args.now else args.mask, args.now, args.timeout, args.addr)
         return
     if args.what == "soak":
         text = (f"soak {args.seconds} {args.hdmi} {args.prio} {args.fill} {args.deadline} "
