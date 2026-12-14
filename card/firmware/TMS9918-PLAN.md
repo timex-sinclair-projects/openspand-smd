@@ -1,6 +1,8 @@
 # Plan: the Oliger TMS9918A video upgrade in the card's firmware (2026-12-12)
 
-Octarine task-90. A plan only: nothing here is built yet.
+Octarine task-90. Written as a plan before any of it was built; phases 0 to 6 were
+done by 2026-12-14 (hdmi-14 to hdmi-19). What was tried, on which machines and when, is
+in `../README.md`, TMS9918A. This file stays as the design and its reasoning.
 
 The goal is to run software written for John Oliger's TMS9918A board (ROM revision and
 software by Fred Nachbaur, 1986) on a ZX81, TS1000 or TS1500 with the OpenSpand Card,
@@ -274,7 +276,8 @@ copies the counts. No locks on the bus path.
    access, and JoBasic's sprite table at RAMTOP+4 landed on the system variables. Now
    only opcode fetches go there; reads give FFh, writes are dropped. JB-DEMO then runs.
 6. **README and notes.** As for earlier features: what was tried, on which machines,
-   and when.
+   and when. Done, 2026-12-14: `../README.md`, TMS9918A, has the setup, what each build
+   added, every test with its machine, build and date, and what is not yet tried.
 
 A desktop build can help with phases 1 and 3: the port handlers and the injection state
 machine are plain C, and can be driven with recorded bus cycles from `bustest`.
@@ -283,14 +286,23 @@ machine are plain C, and can be driven with recorded bus cycles from `bustest`.
 
 - **Render time.** If vrEmuTms9918 can't render a line in about 60 µs while core 0
   also runs sound and HDMI audio, fall back to rendering whole frames into a 4 bpp
-  buffer (24.5K), or move sprites to a cheaper pass.
+  buffer (24.5K), or move sprites to a cheaper pass. Measured on a ZX81 (VDPPIC,
+  2026-12-12): the longest line took 34 µs, with none late.
 - **Code above 8000h.** The injection only works below 8000h. The TI Video Software
   sets RAMTOP to A5BEh; if any of its machine code runs up there, its ticks are late
-  (on a TS1500 that RAM isn't the card's at all). Check where it relocates to.
+  (on a TS1500 that RAM isn't the card's at all). Check where it relocates to. Still
+  open. JoBasic's code in JB-DEMO runs from 4478h, below 8000h, and PX-DEMO and JB-DEMO
+  run normally on a TS1000; late ticks there were not measured.
+- **Memory above RAMTOP.** Not foreseen. JoBasic keeps its sprite table at RAMTOP+4, so
+  what the card puts above RAMTOP matters. At 16-48K the card had mirrored 4000h..7FFFh
+  at C000h, which froze JB-DEMO until hdmi-19. At 16-64K the table wraps to 0003h, and
+  the TS1000 gave stray resets there, not yet explained.
 - **Loose decoding.** None of the software checked uses a mirror port, but other
   programs for the board might.
 - **Core 1's hot path.** The M1 path was the hardest timing on the card. Every new
-  branch there is measured, not assumed.
+  branch there is measured, not assumed. It bit once: hdmi-17's first build passed the
+  Z80 model and crashed the computer (phase 3). VDPLOAD then timed the fixed build from
+  a listening card: the NMI path costs nothing it can see.
 
 ## Sources
 

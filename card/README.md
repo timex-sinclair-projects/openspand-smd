@@ -231,35 +231,8 @@ shows WRX hi-res (Dungeon of Ymir, once OpenSpand's own settings are right for i
   everything. The `$` serial file server is off, as it would wait until the watchdog
   reset the card.
 - **Sound**: goes out as HDMI audio (see Sound, below).
-- **TMS9918A** (from hdmi-14): the start of an emulation of John Oliger's TMS9918A
-  video board (`firmware/TMS9918-PLAN.md`). Core 1 answers port 3Fh (VRAM data) and
-  7Fh (control and status) with 16K of VRAM, the registers and a status register whose
-  frame flag the HDMI output sets about 60 times a second. From hdmi-16 it is config
-  option **9** (off until set), and while register 1 turns its picture on, the HDMI
-  output shows the TMS picture in place of the ZX81's (`firmware/vdppic`: on a ZX81 the
-  test card came out as expected, its longest line drawn in 34 µs). From hdmi-17 the
-  frame interrupt: with IE set the card makes the Z80 run `CALL 0066h` at a frame end
-  by answering an opcode fetch with its own bytes, as the board's INT on /NMI would
-  (`firmware/vdpnmi`: on a TS1000, 2026-12-13, 120 NMIs in 120 frames, none breaking an
-  instruction, and HALT, IE-edge and IE-off right). From hdmi-18 the board's ROM: put
-  Nachbaur's EPROM (Ea, or Ea and the printer EPROM Eb as 16K) on the microSD as
-  `custom.rom`, choose ROM CUSTOM, and the card serves it with the board's latch: IN
-  from FDh maps in the Sinclair ROM's character set at 1E00h, OUT to FDh the EPROM's
-  own code there (`firmware/vdprom`: on a TS1000, 2026-12-13, it boots to the K cursor
-  on HDMI, BASIC runs, and `RAND USR 7881`, `7804` and `7868` work). Built with
-  `firmware/vdprom/make_tmsrom.py`, the ROM also has `LOAD "NAME"` from the microSD,
-  through a small loader in the printer EPROM's empty space (on that TS1000, Nachbaur's
-  PX-DEMO loads and runs). From hdmi-19, with 16-40K or 16-48K of RAM, C000h..FFFFh
-  answers only opcode fetches (the display file at D_FILE+8000h): reads give FFh and
-  writes go nowhere, where the card had mirrored 4000h..7FFFh for all of them. JoBasic
-  keeps data above RAMTOP, and the mirror froze JB-DEMO; with hdmi-19 it runs (TS1000,
-  2026-12-14). hdmi-18 also has
-  the VSYNC watchdog fix from `claude/card-vsync-watchdog`, as the TMS ROM reads the
-  keyboard and writes 3Fh every frame. `firmware/vdptest` tests the ports
-  from the Z80: on a ZX81
-  (2026-12-12), 0 bad bytes in 9 passes of all 16K and the frame flag at the right
-  rate, with a steady HDMI picture. That ZX81 turned out to be set for 50 Hz (MARGIN
-  55, 50.2 frames a second on a listening card).
+- **TMS9918A** (from hdmi-14): an emulation of John Oliger's TMS9918A video board, with
+  the picture over HDMI. See TMS9918A, below.
 
 Upstream's 0.51.4 release was built with arduino-pico 6.3.2 for "Olimex Pico2XL" at -O3.
 Unpatched upstream built that way gives a UF2 the same size as the release (410,112
@@ -373,6 +346,85 @@ takes that; a DVI-only monitor would show the picture and stay silent.
 Tested: a ZON X-81 program (Zoust) on a TS1500 sounds right, and each sound chip plays
 its own note in `firmware/sndtest` (2026-12-11, dual AY mode). Not yet tried: the Lambda
 beeper modes, and long sound with SD loading at once.
+
+### TMS9918A
+
+From hdmi-14 the card emulates John Oliger's TMS9918A video board (SyncWare News, 1986),
+and from hdmi-18 it also serves Fred Nachbaur's ROM for it. Software for the board then
+runs on a ZX81 or TS1000 with no hardware added, and the TMS picture goes out over HDMI.
+The design and the reasoning are in `firmware/TMS9918-PLAN.md`.
+
+To run Nachbaur's software:
+
+1. Build `custom.rom` from the EPROM dumps with `firmware/vdprom/make_tmsrom.py` and copy
+   it to the microSD, with the programs' .P files. The ROMs are not in this repository.
+2. In the config menu, turn option **9** on (`9: TMS9918A ON (PORTS 3F 7F)`), choose
+   `R: ROM CUSTOM`, and set the RAM to 16-48K (JB-DEMO is 22K, and BOOT sets RAMTOP to
+   A5BEh). Save with S.
+3. Reset. The K cursor comes up on HDMI, white on black. `LOAD "NAME"` loads `NAME.P`
+   from the microSD. A program too big for the RAM gives report 4/0. All of them but
+   JB-DEMO fit in 16K.
+
+What each build added:
+
+| Build | Added | Notes |
+|---|---|---|
+| hdmi-14 | Ports 3Fh (VRAM data) and 7Fh (control, status), 16K of VRAM, a 60 Hz frame flag | `firmware/vdptest` |
+| hdmi-15 | The frame flag counted at most once per HDMI frame | a guard; it changed nothing |
+| hdmi-16 | The picture: Graphics I and II, Text, Multicolor, sprites, 5S and C; config option 9 | `firmware/vdppic` |
+| hdmi-17 | The frame interrupt as an NMI, made by answering an opcode fetch with `CALL 0066h` | `firmware/vdpnmi`, `firmware/vdpload` |
+| hdmi-18 | The board's ROM as ROM CUSTOM, and its FDh latch; the VSYNC watchdog fix from `claude/card-vsync-watchdog` | `firmware/vdprom` |
+| hdmi-19 | Past 16K of RAM, C000h..FFFFh answers only opcode fetches | `firmware/vdprom` |
+
+The card answers only ports 3Fh, 7Fh and FDh exactly. The board answered every port with
+A7 low, and IN from any port with A1 low, which would take OpenSpand's own 07h, 0Fh and
+1Fh.
+
+The ROM latch works as on the board: after IN from FDh, 1E00h..1FFFh is the
+Sinclair ROM's character set, and after OUT to FDh (and at reset) it is the EPROM's own
+code. The ROM reads the characters through it to load the VDP's patterns.
+
+hdmi-19 changed the memory map for all software, not just the TMS9918A. With 16-40K or
+16-48K of RAM, opcode fetches at C000h..FFFFh still go to 4000h..7FFFh, so the display
+file runs at D_FILE+8000h. Reads there now give FFh and writes go nowhere. Before, the
+card mirrored 4000h..7FFFh for every access there, which only a 16K pack does. JoBasic
+keeps its sprite table above RAMTOP, so the mirror put it on the system variables.
+
+Tried:
+
+| Date | Machine | Build | Test | Result |
+|---|---|---|---|---|
+| 2026-12-12 | ZX81 (50 Hz) | hdmi-14, 15 | VDPTEST: all 16K of VRAM, the frame flag | 0 bad bytes in 9 passes; the flag at 60 Hz |
+| 2026-12-12 | ZX81 (50 Hz) | hdmi-16 | VDPPIC: the test card | as expected; longest line 34 µs, none late; status E4h |
+| 2026-12-13 | TS1000 | hdmi-17 | VDPNMI: NMIs, HALT, IE on and off | all pass; 120 NMIs in 120 frames |
+| 2026-12-13 | TS1000 | hdmi-17 | VDPLOAD, timed by a listening card | the NMI path adds nothing seen; about 23,000 NMIs, no fetch broken |
+| 2026-12-13 | TS1000 | hdmi-18 | The TMS ROM | boots to the K cursor; BASIC and `RAND USR 7881`, `7804`, `7868` work |
+| 2026-12-13 | TS1000 | hdmi-18 | `LOAD "PX-DEMO"` | loads and runs |
+| 2026-12-13 | TS1000 | hdmi-18 | `LOAD "JB-DEMO"` at 16-48K | froze after JoBasic's title |
+| 2026-12-14 | TS1000 | hdmi-18 | The TMS ROM at 16-64K | brief RESET pulses now and then, even left alone at the K cursor |
+| 2026-12-14 | TS1000 | hdmi-19 | `LOAD "JB-DEMO"` at 16-64K | runs, with sprites drawn from ROM bytes: a pink smudge |
+| 2026-12-14 | TS1000 | hdmi-19 | `LOAD "JB-DEMO"` at 16-48K | runs, with no stray sprites |
+| 2026-12-14 | TS1000 | hdmi-19 | `LOAD "JB-DEMO"` at 16K | black screen: 22K doesn't fit. The loader now gives report 4/0 (model only) |
+
+The ZX81 on the bench turned out to be set for 50 Hz (MARGIN 55, 50.2 frames a second on
+a listening card). In a Z80 model against the card's own code (`firmware/vdprom`), all of
+Nachbaur's programs load, and PX-DEMO, JB-DEMO and JB-CORE start.
+
+Not yet tried, or not working:
+
+- A TS1500. Its own RAM at 8000h..BFFFh isn't the card's, so code run there gets its
+  NMIs late.
+- Code above 8000h. The NMI only goes in at fetches below 8000h, so it waits while code
+  runs up there (`firmware/TMS9918-PLAN.md`, Risks).
+- 16-64K with the TMS ROM: the TS1000 gave brief RESET pulses, not yet explained. At
+  16-64K the ROM sets RAMTOP to FFFFh, and JoBasic's sprite table wraps to 0003h, in the
+  ROM. A real 64K machine would show the same sprites.
+- No SAVE, `LOAD ""` or catalogue under the TMS ROM.
+- Eb's printer code, with a printer: not tried. The `-A` builds of MEMOTEXT read a
+  printer at 3Fh, which is the VDP on the card, as it was on the board without its A7
+  mod.
+- PX-CORE, JB-CORE, YEAR and BOOT on the computer.
+- Bus timing of IN 3Fh and 7Fh, not swept with a listening card.
 
 ## Regenerating
 
