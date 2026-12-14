@@ -4,11 +4,15 @@ The circuit of the retired [SMD2](https://github.com/timex-sinclair-projects/ope
 ZX81 expansion bus. The card is 155 mm wide, close to the ZX81's 167 mm, so it can go in a
 3D-printed case. It is 57 mm tall: a 49 mm body, plus the fingers.
 
-**Status: unverified prototype (rev 0.2).** Rev 0.2 cards have been built, but there
-are no test results yet for the board or the firmware patch, which is for v0.2 only.
-Rev 0.2 swaps rev 0.1's VGA socket for DVI on an HDMI socket
-([issue 7](https://github.com/timex-sinclair-projects/openspand-smd/issues/7)), and the DVI
-output has no firmware yet: see [Firmware](#firmware). See [Result](#result) for the routing and
+**Status: working prototype (rev 0.2).** Rev 0.2 cards have been built and tested in
+TS1000s and a TS1500. The bring-up tests pass, and the OpenSpand port (the firmware
+patch, for v0.2 only) boots both machines and loads from the microSD. Rev 0.2 swaps
+rev 0.1's VGA socket for DVI on an HDMI socket
+([issue 7](https://github.com/timex-sinclair-projects/openspand-smd/issues/7)), and the
+port sends the ZX81 picture and HDMI sound out of it. Not yet tried: an American ZX81,
+the Lambda beeper, sound while loading from the microSD, and a DVI-only monitor
+([issue 12](https://github.com/timex-sinclair-projects/openspand-smd/issues/12)). See
+[Firmware](#firmware) for what each part does and [Result](#result) for the routing and
 check state.
 
 ![The card, component side](docs/card-top.png)
