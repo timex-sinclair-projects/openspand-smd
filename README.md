@@ -161,6 +161,7 @@ card/                 OpenSpand Card (the main design)
   hardware/           KiCad project, fab/ output
   firmware/           port patch for OpenSpand_SW, pin map
     bringup/          standalone hardware test firmware
+    chromatest/       Chroma 81 colour: host test and a ZX81 test program
   docs/               renders
 bus/                  ZX81 Bus, three-slot backplane, same structure
 ```
