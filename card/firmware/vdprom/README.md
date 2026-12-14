@@ -13,7 +13,8 @@ printer code does the same. The latch only works with config option 9 on and ROM
 chosen. The card leaves the data bus alone in both cycles, as the board did, and the
 swap happens in the IN and OUT cycles, not on the fetch path.
 
-The ROMs are not in this repository.
+The ROMs are not in this repository. For using the ROM and Nachbaur's software, see
+`GUIDE.md`.
 
 ## On the computer
 
@@ -61,9 +62,9 @@ Nachbaur's TI Video Software, from the .P files:
   ROM sets RAMTOP to FFFFh, the table wraps to 0003h, and the sprites are drawn from ROM
   bytes: a pink smudge under "for JLO TI Video" (the model draws it too). The TS1000 also
   gave stray resets at 16-64K, not yet explained.
-- PX-CORE and JB-CORE ask for a border colour and where to keep their code. YEAR calls
-  PX-CORE's code (`USR M2`), so it needs PX-CORE set up first: on its own it stops with
-  2/630.
+- PX-CORE and JB-CORE ask for a border colour and where to keep their code. YEAR is
+  written in JoBasic and expects it moved to 8192 (`LET M2=9168`): on its own it stops
+  with 2/630. RAM at 2000h is where the card keeps Eb and the loader.
 - BOOT is for the original disk system: it loads `"A:MT64C,P"` and the like, which the
   card's file API reads as the name `A` with a parameter.
 

@@ -362,8 +362,11 @@ To run Nachbaur's software:
    `R: ROM CUSTOM`, and set the RAM to 16-48K (JB-DEMO is 22K, and BOOT sets RAMTOP to
    A5BEh). Save with S.
 3. Reset. The K cursor comes up on HDMI, white on black. `LOAD "NAME"` loads `NAME.P`
-   from the microSD. A program too big for the RAM gives report 4/0. All of them but
-   JB-DEMO fit in 16K.
+   from the microSD. A program too big for the RAM gives report 4/0. JB-DEMO needs
+   16-48K to load, and PX-DEMO to run (its picture string is 12K).
+
+How to use the ROM, program the VDP and run each of Nachbaur's programs is in
+`firmware/vdprom/GUIDE.md`.
 
 What each build added:
 
