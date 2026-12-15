@@ -1641,15 +1641,21 @@ diff -ruN -x .git a/globals_impl.h b/globals_impl.h
      {
          testCheckSum += persistentVariables[i];
      }
-@@ -352,6 +360,7 @@
+@@ -352,8 +360,13 @@
          memcpy(baseRom, zxRoms[romUsed][ROM_BAS], romSize);
          memcpy(overlayRom, zxRoms[romUsed][ROM_OVL], romSize);
          memcpy(v649Rom, zx81Rom, 8192);
 +        vdp_rom_latch_build(); // OpenSpand Card: the TMS ROM's latch, from overlayRom
      }
  
++    // OpenSpand Card: upstream ignored lowWanted, so POKE 16,7 and 16,8 and ZXPAND's
++    // memory commands (M=L, M=H, M=8-40...) left the 8K as the menu had it. Like the
++    // menu, this changes the setting until power-off unless saved with S.
++    ramLowSize = lowWanted ? 8 : 0;
      overlay_rom_set();
-@@ -490,6 +499,16 @@
+ 
+     executeMax = (32 * 1024) - 1;
+@@ -490,6 +503,16 @@
              memBlockMirrorMask[5] = memBlockMirrorMask[1];
              memBlockMirrorMask[6] = memBlockMirrorMask[2];
              memBlockMirrorMask[7] = memBlockMirrorMask[3];
@@ -1666,7 +1672,7 @@ diff -ruN -x .git a/globals_impl.h b/globals_impl.h
              break;
          default:
          case (32):
-@@ -527,6 +546,16 @@
+@@ -527,6 +550,16 @@
              memBlockMirrorMask[5] = 8191;
              memBlockMirrorMask[6] = memBlockMirrorMask[2];
              memBlockMirrorMask[7] = memBlockMirrorMask[3];
@@ -1683,7 +1689,7 @@ diff -ruN -x .git a/globals_impl.h b/globals_impl.h
              break;
          case (48):
              // 16-64k ram region
-@@ -565,6 +594,56 @@
+@@ -565,6 +598,56 @@
              memBlockMirrorMask[7] = 8191;
              break;
      }
@@ -1740,7 +1746,7 @@ diff -ruN -x .git a/globals_impl.h b/globals_impl.h
  }
  
  void gfx_mode_set(uint8_t wantedMode)
-@@ -629,6 +708,15 @@
+@@ -629,6 +712,15 @@
      {   // default to the 649 ROM if invalid value
          refreshFrom649Rom = 1;
      }
@@ -1756,7 +1762,18 @@ diff -ruN -x .git a/globals_impl.h b/globals_impl.h
      rom_ram_set(true, romUsed, ramLowSize, ramSize);
      gfx_mode_set(gfxMode);
      joy_mode_set(joyMode);
-@@ -1292,6 +1380,7 @@
+@@ -1267,7 +1359,9 @@
+     if (globalData[globalIndex - 2] == 227)
+     {
+        modifyBytes = stop;
+-       globalData[globalIndex - 3] = 0;
++       // OpenSpand Card: the ROM sends NAME, STOP, 0. Upstream zeroed globalIndex - 3,
++       // the name's last letter, so "FTARG<STOP>" looked for FTAR.
++       globalData[globalIndex - 2] = 0;
+     }
+     p = globalData;
+     deZeddify(p);
+@@ -1292,6 +1386,7 @@
      }
      else
      {
@@ -1764,7 +1781,7 @@ diff -ruN -x .git a/globals_impl.h b/globals_impl.h
          if (*p == '$')
          {
              uart_init(zxSerialUart, 38400);
-@@ -1302,6 +1391,7 @@
+@@ -1302,6 +1397,7 @@
              ret = 0x40;
              sb = 0;
          }
@@ -2185,6 +2202,19 @@ diff -ruN -x .git a/leds_impl.h b/leds_impl.h
      pwm_init(pwmSliceLEDS, &configGREEN, true);
      led_red_forced_off();
      led_green_forced_off();
+diff -ruN -x .git a/long_commands_impl.h b/long_commands_impl.h
+--- a/long_commands_impl.h	2026-12-15 16:04:39
++++ b/long_commands_impl.h	2026-12-15 16:04:47
+@@ -704,7 +704,8 @@
+                                             I2C_BUS.requestFrom(i2cAddr, i2cRecvLen);
+                                             for (int i = 0; i < i2cRecvLen; i++)
+                                             {
+-                                                zx81MemWrite(i2cAddr + 3 + i2cSendLen + i, I2C_BUS.read());
++                                                // OpenSpand Card: at the buffer (upstream wrote it at i2cAddr, the device address)
++                                                zx81MemWrite(addr + 3 + i2cSendLen + i, I2C_BUS.read());
+                                             }
+                                             i2cPauseBackground = false;
+                                             globalData[0] = 0; // 0: all done, 1: string, 2: code
 diff -ruN -x .git a/pins.h b/pins.h
 --- a/pins.h	2026-12-11 04:50:33
 +++ b/pins.h	2026-12-11 14:35:28
