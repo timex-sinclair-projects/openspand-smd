@@ -17,8 +17,12 @@ SNDTEST (sound) and MEMTEST (8000h–BFFFh) are in their own folders, `../sndtes
 | FILETEST, FTARG | 6.1–6.4 | SAVE, LOAD, folders, .BAK, rename, delete; LOAD arguments |
 | SERTEST | not on this card | the serial commands, with no serial port |
 
-Settings a program changes with POKE 16 last until the next reset; none of them is
-saved unless you press S in the config menu afterwards.
+Settings a program changes with POKE 16 last through RESET, until the power goes off;
+none of them is saved unless you press S in the config menu afterwards.
+
+POKE 16,7 and 16,8 (the 8K at 2000h off and on) work from hdmi-21. On older builds
+they do nothing, a bug in upstream 0.51.4: turn the 8K on with menu 8 before MAPTEST,
+BANKTEST or CHRTEST.
 
 ## MAPTEST
 
@@ -27,7 +31,7 @@ turn the 8K at 2000h off and on; 0 leaves things alone), then tries one byte in 
 and prints a map, a row per 16K:
 
 ```
-     0       2       4       6
+     +0K      +8K
 0000 OOOOOOOO RRRRRRRR
 4000 RRRRRRRR RRRRRRRR
 8000 OOOOOOOO MMMMMMMM
@@ -104,7 +108,7 @@ characters), then steps through POKE 16,90 to 93, waiting for NEWLINE after each
 
 Check both the HDMI picture and the ZX81's own video. It ends on 90; menu V sets your own
 choice again at the next reset. Then a block runs across the screen three times in SLOW
-mode (smooth, no tearing on HDMI), and the program goes into FAST mode for about three
+mode (smooth, no tearing on HDMI), and the program goes into FAST mode for about five
 seconds: the HDMI picture should go black after about 100 ms and come back when SLOW
 mode returns.
 
@@ -137,7 +141,8 @@ byte and says PASS if both ids are right.
 ## CLKTEST
 
 Sets extended mode (POKE 16,251), shows `ZXPAND "GET TIM"` and `"GET DAT"` for ten
-seconds, then reads the DS3231's registers 0Eh–12h with `ZXPAND "GET I2C"`. On a
+seconds (GET prints nothing itself: the text is in the I/O buffer at 16449, its length
+at 16446), then reads the DS3231's registers 0Eh–12h with `ZXPAND "GET I2C"`. On a
 card whose clock has never been set it might show:
 
 ```
@@ -153,6 +158,10 @@ a new card, or after the battery ran out. Nothing writes to the clock.
 Then it reads 8 bytes of the EEPROM at 4000 (0FA0h, far above the settings), writes a
 pattern there with `PUT I2C`, reads it back, and writes the old bytes back:
 `BYTES WRONG: 0 OF 8` and PASS.
+
+`GET I2C` needs hdmi-21 or later. Upstream 0.51.4 writes the reply at the device's
+address (68h or 50h) instead of the buffer, so on older builds the registers read 0 and
+all 8 EEPROM bytes come back wrong.
 
 For 10.2, set the time in the config menu (T and D), power everything off for a day,
 and run CLKTEST again.
@@ -178,7 +187,9 @@ A run that stops part way leaves FTDIR behind, and the next run stops at step 2 
 report 8 (exists): delete FTDIR on a PC, or with `ZXPAND "DEL ..."`, first.
 
 Then try FTARG by hand: `LOAD "FTARG:HELLO"` runs it and it prints HELLO (`ZXPAND "GET
-PAR"`). `LOAD "FTARG` + SHIFT-A (STOP) + `"` should load it and not run it.
+PAR"` leaves it in the I/O buffer at 16449). `LOAD "FTARG` + SHIFT-A (STOP) + `"` should
+load it and not run it. Before hdmi-21 that gives a report, as upstream cuts the letter
+before STOP off the name; a space typed before STOP works around it.
 
 ## SERTEST
 

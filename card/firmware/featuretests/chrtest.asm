@@ -24,6 +24,10 @@ start:  ld a,(MODE)
         ld a,1Eh
         jr z,seti
 
+        xor a                   ; POKE 16,0: the base ROM, whose characters are at
+        ld (16),a               ; 1E00h. With the ZXPAND overlay in, a read there
+                                ; gets overlay code (the picture still uses the base
+                                ; ROM's characters, so the tables were garbage)
         ld hl,1E00h             ; mirrored, at 2000h
         ld de,2000h
         ld bc,200h
@@ -89,7 +93,9 @@ rv2:    rr c
         jr z,ok
 bad:    ld a,1
         ld (RAMOK),a
-ok:     ld a,(MODE)
+ok:     ld a,255                ; POKE 16,255: the overlay ROM back
+        ld (16),a
+        ld a,(MODE)
         dec a
         ld a,20h
         jr z,seti

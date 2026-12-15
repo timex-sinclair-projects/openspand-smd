@@ -82,7 +82,7 @@ Run `firmware/bringup` on every newly built card, before OpenSpand. Its table in
 | # | Test | Pass | Status |
 |---|---|---|---|
 | 4.1 ★ | `M` / `CONFIG "M=..."`: 16K (default), 16-32, 16-48 (`M=H`), 8-40 (`M=L`), 8-64, 16-64 | MAPTEST shows the map for each size; `firmware/memtest` over 8000h–BFFFh | part |
-| 4.2 | 1K and 2K (`M=16-17`, `M=8-18`, POKE 16,1/2) | ZX81 behaves as a 1K/2K machine; going there from 16-48 resets | |
+| 4.2 | 1K and 2K (`M=16-17`, `M=8-18`, POKE 16,1/2) | The ZXPAND ROM sets RAMTOP to 32768 with no RAM check, so its stack lands in a mirror of the 1K/2K and BASIC may crash: expected. With the base ROM (POKE 16,0, then NEW) RAMTOP should read 17408 or 18432. Going there from 16-48 resets | |
 | 4.3 | 8K at 2000h on/off (menu 8, POKE 16,7/8; MAPTEST) | R at 2000h only when on | |
 | 4.4 | Bank switching 8–16K (POKE 17,n then POKE 16,140; BANKTEST, blocks 8–31) | each block keeps its own data; 32 ignored; block 1 comes back | |
 | 4.5 | Mapping survives reset; survives power only after S | | |

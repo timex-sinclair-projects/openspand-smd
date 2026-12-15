@@ -37,20 +37,20 @@ chip0:  ld c,0DFh
         call silence
         ld c,0CFh
         ld hl,231           ; 440 Hz
-        jr tone
+        jp tone
 
 chip1:  ld c,0CFh
         call silence
         ld c,0DFh
         ld hl,154           ; 660 Hz
-        jr tone
+        jp tone
 
 both:   ld c,0CFh
         ld hl,231
         call tone
         ld c,0DFh
         ld hl,154
-        jr tone
+        jp tone
 
 ; Read the beeper port 3520 times, 1846 T-states apart: 880 Hz for 2 seconds at
 ; 3.25 MHz. Run it in FAST mode, or the display steals most of the time.
@@ -95,6 +95,12 @@ swait:  djnz swait              ; 13 * 22 + 8
 env:    ld c,0DFh
         call silence
         ld c,0CFh
+        ld d,0                  ; tone A period 0FFFh: emu2149 mutes a channel whose
+        ld e,0FFh               ; period is near 0 when its noise is off, even with
+        call wr                 ; its tone off (a real AY doesn't)
+        ld d,1
+        ld e,0Fh
+        call wr
         ld d,7
         ld e,3Fh                ; mixer: tone and noise off, so A is the envelope
         call wr

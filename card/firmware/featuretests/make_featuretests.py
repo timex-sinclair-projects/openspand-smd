@@ -72,7 +72,7 @@ def maptest():
         180 CLS
         190 PRINT "MAPTEST AFTER POKE 16,";N
         200 PRINT
-        210 PRINT "     0       2       4       6"
+        210 PRINT "     +0K      +8K"
         220 LET L$="000040008000C000"
         230 FOR R=0 TO 3
         240 PRINT L$(4*R+1 TO 4*R+4);" ";
@@ -190,7 +190,7 @@ def vidtest():
         250 NEXT X
         260 PRINT AT 14,29;"   "
         270 NEXT R
-        280 PRINT AT 16,0;"FAST FOR ABOUT 3 SECONDS: HDMI"
+        280 PRINT AT 16,0;"FAST FOR ABOUT 5 SECONDS: HDMI"
         290 PRINT "GOES BLACK, THEN THIS COMES BACK"
         300 PAUSE 120
         310 FAST
@@ -317,8 +317,10 @@ def clktest():
         80 FOR I=1 TO 10
         90 PRINT AT 4,0;
         100 ZXPAND "GET TIM"
+        105 GOSUB 900
         110 PRINT AT 5,0;
         120 ZXPAND "GET DAT"
+        125 GOSUB 900
         130 PAUSE 60
         140 NEXT I
         150 PRINT AT 7,0;"DS3231 REGISTERS 0EH-12H (READ)"
@@ -370,6 +372,12 @@ def clktest():
         610 PRINT "BYTES WRONG: ";E;" OF 8"
         620 PRINT
         630 PRINT ("PASS" AND E=0)+("FAIL" AND E>0)
+        640 STOP
+        900 REM PRINT THE I/O BUFFER: TEXT AT 16449, LENGTH AT 16446
+        910 FOR J=0 TO PEEK 16446-1
+        920 PRINT CHR$ PEEK (16449+J);
+        930 NEXT J
+        940 RETURN
     ''', B=b, B1=b + 1, B2=b + 2, B3=b + 3, B4=b + 4, B5=b + 5, B7=b + 7, B8=b + 8,
           SAVE=b + 40, EE=EEPROM_AT, EEHI=EEPROM_AT >> 8, EELO=EEPROM_AT & 0xFF)
     return p, 20
@@ -482,6 +490,10 @@ def ftarg():
         10 CLS
         20 PRINT "FTARG: LOADED WITH THE ARGUMENT"
         30 ZXPAND "GET PAR"
+        32 REM THE ARGUMENT IS AT 16449, ITS LENGTH AT 16446
+        34 FOR J=0 TO PEEK 16446-1
+        36 PRINT CHR$ PEEK (16449+J);
+        38 NEXT J
         40 PRINT
         50 PRINT "(FTARG:HELLO SHOULD SHOW HELLO)"
     ''')
