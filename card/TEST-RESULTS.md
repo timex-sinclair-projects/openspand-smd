@@ -60,6 +60,22 @@ box, on a Mac; the ZX81's own video on a TV.
 | 9.2 | pass | cursor + 0: INKEY$ 5 6 7 8 and 0 |
 | 9.5 | pass | RAW steady while the red LED blinks |
 
+## Stage five: starred tests on the TS1500 (2026-12-15, hdmi-21)
+
+| Test | Result | Notes |
+|---|---|---|
+| 2.1 | pass | cold start from the TS1500's power only: K cursor on HDMI |
+| 3.1 | pass | VIDTEST card centred as on the TS1000 (columns 190–1727, top 108 on the capture), white, no sparkles |
+| 5.1 | pass | ZX81 ROM, boots to K |
+| 12.1 | pass | menu at the K cursor, in a running program and after FAST; takes keys |
+| 4.8 | pass | option O shows AUTO (TS1500) |
+| 4.1 | pass | MAPTEST, 8K off: 16K 8000h R (the TS1500's RAM), C000h M; 24 and 32 C000h `-`; 48 C000h R; RAMTOP 32768. 16 then 24 did not restart it (it did on the TS1000) |
+| 4.1 | **one-off** | once in about six MAPTEST runs the header read `POKE 16,16.125` after typing 16: one bit (bit 0 of the first mantissa byte) set. Not seen again in five more runs or in 200 `VAL "16"`. Watch for it in the soaks |
+| 6.1 | pass | FILETEST ALL STEPS DONE; FTARG `:HELLO` and STOP |
+| 7.1, 8.1 | pass | done on the TS1500 before (Dungeon of Ymir; SNDTEST dual AY) |
+| 9.1 | pass | JOYTEST: directions, fire, cursor + 0 keys |
+| 10.1 | pass | CLKTEST: time, date, temperature, EEPROM, PASS |
+
 ## Retests on hdmi-21 (2026-12-15, TS1000)
 
 | Test | Result | Notes |
@@ -88,7 +104,19 @@ box, on a Mac; the ZX81's own video on a TV.
 | MAPTEST R at 2000h after POKE 16,8 | Not explained for hdmi-19; moot from hdmi-21, where the POKE works | None |
 | MAPTEST 16K then 24K restarts | Not found | Listening card |
 | ZX80 ROM black on HDMI and TV (5.2) | Not found; the TV too, so the Z80 is not running | Listening card |
+| HDMI black after LOADing a 1K program, until a key (13) | Port: a frame under 256 pixel bytes was taken for FAST mode. LOAD restores a 1K machine's collapsed display file, so "0/0" alone sends 24 bytes. Not MARGIN (55 in the file; setting 31 changed nothing) nor the missing auto-run (FTNOAUTO fine) | Fixed in hdmi-22: core 1 marks the HALT ending each display line, and a frame with 96+ line ends is a picture; sparse frames don't move the picture |
 
 hdmi-21 (`card/firmware/bringup/build/port/hdmi-21.uf2`, not committed) is hdmi-20 plus
 the three fixes above. VIDTEST's FAST time, MAPTEST's column labels and the README's
 note on POKE 16 and RESET are fixed too.
+
+## Stage six: section 13 (2026-12-15)
+
+| Title | Kind | TS1000 | TS1500 | Notes |
+|---|---|---|---|---|
+| Asteroids (SYNTAX, March 1984) | SLOW-mode BASIC with machine code, 1K | pass on hdmi-22 | | hdmi-21: HDMI black after LOAD until a key (see Findings). hdmi-22: 0/0 shown by itself, plays correctly |
+
+hdmi-22 (`card/firmware/bringup/build/port/hdmi-22.uf2`, not committed) is hdmi-21 plus
+the collapsed display file fix. VIDTEST on hdmi-22: centred, black in FAST, returns.
+Diagnostic files in `card/firmware/featuretests/diag/`: ASTNTSC.P (Asteroids, MARGIN 31)
+and FTNOAUTO.P (FTARG without auto-run).
