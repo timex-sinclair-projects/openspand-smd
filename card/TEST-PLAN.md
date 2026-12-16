@@ -115,7 +115,7 @@ Use FAT12, FAT16 and FAT32 cards, and at least one card ≥ 16 GB.
 | 6.3 | `CAT`, `CAT "DIR"`, `CAT ">DIR"`, `CAT "+NEW"`, wildcards `*` `?` (FILETEST), `CONFIG "D=..."` | | |
 | 6.4 | `ZXPAND` file verbs: DEL, REN (FILETEST), OPE/GET FIL, OPE/GET CAT, `*nnnnn` buffer addresses | | |
 | 6.5 | Errors: no card (3), missing file (4), bad path (5), bad name (6), locked card (7), exists (8), no MENU.P with auto-boot (9), unformatted (D) | each code shown inverse | |
-| 6.6 | Auto-boot MENU.P with config byte bit 7 set and clear; bit 6 break behaviour | | |
+| 6.6 | Auto-boot MENU.P with config byte bit 7 set (SHIFT at power-up boots it) and clear (boots unless SHIFT); bit 6 break behaviour. `CONFIG "C=hh"`, then S | | part (TS1000: bit 7 set and clear; bit 6 not tried) |
 | 6.7 | Card swap then RESET 1.5 s or POKE 16,150 (remount) | new card's CAT | |
 | 6.8 | Tape: `LOAD ""` from a cassette/WAV; SAVE to tape with the overlay disabled | loads / saves | |
 | 6.9 | Large file: a 16K+ program, save and reload, compare | identical | |
@@ -140,7 +140,7 @@ Use FAT12, FAT16 and FAT32 cards, and at least one card ≥ 16 GB.
 | 8.4 | Beeper silent in dual mode (SNDTEST 4) | | |
 | 8.5 | Stereo position POKE 16,50–55 with POKE 17 0/127/254 (SNDTEST 5) | left, centre, right on a stereo TV | |
 | 8.6 | Samples written to AY register 15 (SNDTEST 6) | not heard: upstream sends them to the LEDs only (see 11.2) | |
-| 8.7 | A ZON X-81 game for 5 minutes | no dropouts, no drift | part (Zoust) |
+| 8.7 | A ZON X-81 game for 5 minutes | no dropouts, no drift | done (TS1000, Zoust) |
 | 8.8 | Sound while LOADing from the microSD | sound continues; load succeeds | |
 | 8.9 | DVI-only monitor | picture, no sound, no loss of sync | |
 

@@ -96,7 +96,7 @@ box, on a Mac; the ZX81's own video on a TV.
 | GET PAR, TIM, DAT "print nothing" (6.1, 10.1) | Test programs. The verb commands answer with a reply header and leave the text in the I/O buffer at 16449 (length at 16446), which the ROM does not print (manual: "Get and print the time" PEEKs it). The ZXPAND ROM prints only single-letter command replies (type 1, from 403Dh up to FFh) | Fixed: FTARG and CLKTEST print the buffer |
 | GET I2C reads all 0; EEPROM 8 of 8 wrong (10.1, 10.4) | Upstream bug: `zx81MemWrite(i2cAddr + 3 + i2cSendLen + i, ...)` uses the device address (68h, 50h) where the buffer address `addr` belongs, so the reply lands in ROM space | Fixed in hdmi-21 |
 | `LOAD "FTARG<STOP>"` gives 4/0 (6.1) | Upstream: the ROM sends `F T A R G STOP 00`; `file_open_read()` finds STOP at index-2 but zeroes index-3, the G, so it opens FTAR. The manual's `"MAZOGS STOP "` works only with a space typed before STOP | Fixed in hdmi-21 (zero index-2) |
-| POKE 16,7 and 16,8 do nothing (4.3) | Upstream: `rom_ram_set()` never uses `lowWanted`; `overlay_rom_set()` follows the saved `ramLowSize` | Fixed in hdmi-21; also fixes `ZXPAND "M=L"`, `"M=H"`, `"M=8-40"` |
+| POKE 16,7 and 16,8 do nothing (4.3) | Upstream: `rom_ram_set()` never uses `lowWanted`; `overlay_rom_set()` follows the saved `ramLowSize` | Fixed in hdmi-21; also fixes `CONFIG "M=L"`, `"M=H"`, `"M=8-40"` |
 | BANKTEST and CHRTEST first runs (4.4, 7.2) | Their POKE 16,8 did nothing (above); POKE 16,140 also needs `ramLowSize == 8` | Above; meanwhile menu 8 on |
 | 1K: RAMTOP 32768; 2K black (4.2) | Expected with the ZXPAND ROM: its start-up sets RAMTOP to 8000h with no RAM check, so the stack sits in a mirror of the 1K or 2K. On a ZXpand RAM is always 32K | Plan 4.2 corrected |
 | CHR$64 garbage on HDMI with tables right (7.2) | CHRTEST. With the ZXPAND overlay in, a Z80 read of 1E00h gets overlay code, while the picture uses the base ROM's characters. A space on HDMI was the overlay's bytes at 1E00h, mirrored: the card drew the table exactly | Fixed: CHRTEST copies with the base ROM in (POKE 16,0, then 255) |
@@ -115,8 +115,16 @@ note on POKE 16 and RESET are fixed too.
 | Title | Kind | TS1000 | TS1500 | Notes |
 |---|---|---|---|---|
 | Asteroids (SYNTAX, March 1984) | SLOW-mode BASIC with machine code, 1K | pass on hdmi-22 | | hdmi-21: HDMI black after LOAD until a key (see Findings). hdmi-22: 0/0 shown by itself, plays correctly |
+| Zoust | ZON X-81 game | pass on hdmi-22 | | graphics and sound right; five minutes with no dropouts or drift, so 8.7 passes (TS1000) |
+| JB-DEMO | WRX hi-res demo | pass on hdmi-22 | | |
+| MENU.P | auto-boot | pass on hdmi-22 | | config byte FF (default, bit 7 set): SHIFT held at power-up loads and runs MENU.P. 7F (bit 7 clear): boots MENU.P without SHIFT |
 
 hdmi-22 (`card/firmware/bringup/build/port/hdmi-22.uf2`, not committed) is hdmi-21 plus
 the collapsed display file fix. VIDTEST on hdmi-22: centred, black in FAST, returns.
+Auto-boot, from the ZXPAND ROM at 02F6h: MENU.P loads when (SHIFT up) XOR (config bit 7)
+is 1. So bit 7 set (the default FF) means SHIFT at power-up boots MENU.P; bit 7 clear
+boots it unless SHIFT is held. Set with `CONFIG "C=hh"` (CONFIG, not ZXPAND: ZXPAND goes
+to the verb parser and gives report A), then save with the menu's S. MENU.P must be saved
+from a program line (`9998 SAVE "+MENU"`, `9999 RUN`) to run after loading.
 Diagnostic files in `card/firmware/featuretests/diag/`: ASTNTSC.P (Asteroids, MARGIN 31)
 and FTNOAUTO.P (FTARG without auto-run).
