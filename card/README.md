@@ -462,6 +462,48 @@ Not yet tried, or not working:
 - PX-CORE, JB-CORE, YEAR and BOOT on the computer.
 - Bus timing of IN 3Fh and 7Fh, not swept with a listening card.
 
+### ZXPAND and CONFIG commands
+
+The ZXPAND ROM renames two keywords: LPRINT becomes **ZXPAND** and LLIST becomes
+**CONFIG**. They go to different parsers in the firmware (`long_commands_impl.h`), so a
+command typed after the wrong one gives report A:
+
+- `CONFIG "..."` sends command 00h: one letter, then `=` and a value. Without a value it
+  prints the current setting.
+- `ZXPAND "..."` sends command 01h: a verb and a noun, each matched on its first three
+  letters (`OPE`, `GET`, `SER`, ...). A reply is left in the I/O buffer at 16449, with
+  its length at 16446, and not printed; `*address` at the end (`GET TIM *30000`) copies
+  it there instead.
+
+Some commands need OpenSpand extended mode, which is on unless changed: menu option `X`
+toggles it, POKE 16,251 sets it and POKE 16,250 sets ZXpand+ compatible mode.
+
+CONFIG settings last until power-off. Save them with the config menu's `S`.
+
+| Command | What it does on the card |
+|---|---|
+| `CONFIG "V"` | Prints `OPENSPAND` and the version |
+| `CONFIG "M"`, `"M=H"`, `"M=L"` | Memory map: prints it; 16-48K; 8-40K |
+| `CONFIG "M=a-b"` | Memory map from 8 or 16 to 17, 18, 32, 40, 48 or 64K. Extended mode |
+| `CONFIG "O"`, `"O=0/1/2"` | When SAVE finds the file there: error 8 (`ERR`), keep the old one as .BAK (`BAK`), or overwrite (`OVR`) |
+| `CONFIG "D=path"` | Change folder; `CONFIG "D"` goes back to the root |
+| `CONFIG "J=udlrf"` | Joystick keys: up, down, left, right, fire |
+| `CONFIG "C"`, `"C=hh"` | The ZXpand config byte, two hex digits. Bit 7 set (the default, FF): SHIFT held at power-up loads and runs MENU.P. Bit 7 clear (7F): MENU.P loads at power-up unless SHIFT is held. A missing MENU.P gives error 9 |
+| `CONFIG "R=n"` | Sets RAMTOP to n and does NEW, clearing the program |
+| `CONFIG "X"` | Switches the ZXPAND overlay off until reset, as `LOAD "name;X"` does |
+| `CONFIG "F"` | Does nothing (upstream's CPLD flash) |
+| `ZXPAND "OPE FIL name"`, `"GET FIL"`, `"CLO FIL"` | Read a file 256 bytes at a time |
+| `ZXPAND "OPE CAT"`, `"GET CAT"` | Read the catalogue an entry at a time |
+| `ZXPAND "GET PAR"` | The argument from `LOAD "name:argument"` |
+| `ZXPAND "GET TIM"`, `"GET DAT"` | Time and date from the DS3231. Extended mode |
+| `ZXPAND "GET I2C ..."`, `"PUT I2C ..."` | Raw I2C to the DS3231 (68h) and EEPROM (50h). Extended mode |
+| `ZXPAND "DEL name"`, `"REN old new"` | Delete, rename. In compatible mode a noun comes first (`DEL FIL name`) |
+| `ZXPAND "OPE SER"`, `"PUT/GET SER"`, `"OPE MID"`, `"PLA MID"` | Serial and MIDI: the card has no serial port (UART1 has no pins), so nothing goes out and a read can give a stray 0 |
+
+To have a program run after it loads (MENU.P included), save it from a program line, such
+as `9998 SAVE "+MENU"` then `9999 RUN`, and start it with `GOTO 9998`. The `+` replaces an
+existing file and keeps the old one as .BAK.
+
 ## Regenerating
 
 From `tools/`:
