@@ -16,8 +16,8 @@ ZX81's connector. All the SMD parts are on the component side, which faces the Z
 | Edge | Connectors |
 | --- | --- |
 | Left | SPI header (top); DE-9 joystick |
-| Right | microSD (card goes in from the side); HDMI (DVI picture, HDMI sound) below it |
-| Top | red and green status LEDs (3 mm, hand-fitted, looking up out of the edge); RESET, CONFIG, BOOTSEL and RUN buttons (right-angle, hand-fitted, pushed from above); USB-C |
+| Right | USB-C; HDMI (DVI picture, HDMI sound) below it |
+| Top | red and green status LEDs (side-looking SMD); RESET, CONFIG, BOOTSEL and RUN buttons (right-angle, hand-fitted, pushed from above); microSD (card goes in from the top) |
 | Bottom | ZX81 fingers |
 
 The project is for American ZX81s and Timex Sinclair 1000s, which run at 60 Hz. UK 50 Hz

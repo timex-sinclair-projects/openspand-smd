@@ -65,7 +65,7 @@ PLACE = {
     'R29': (238.0, 84.5, 0),
     'R30': (238.0, 85.6, 0),
     'R31': (238.0, 86.7, 0),
-    'J5': ('edge', 'right', 66.2, 0.0),    # microSD, right edge above the HDMI socket; card goes in from the side
+    'J3': ('edge', 'right', 66.2, 0.3),    # USB-C, right edge above the HDMI socket
     'U4': (116.5, 66.0, 90),               # MCP23009, beside the joystick
     'JP1': (114.0, 76.0, 90),
     'JP2': (117.5, 76.0, 90),
@@ -80,7 +80,7 @@ PLACE = {
     'SW3': (175.9 - 2.25, Y0 + 2.6, 0),    # BOOTSEL
     'SW2': (189.1 - 2.25, Y0 + 2.6, 0),    # RUN
 
-    'J3': ('edge', 'top', 204.0, 0.3),     # USB-C
+    'J5': ('edge', 'top', 204.0, 0.0),     # microSD, top edge right of RUN; card goes in from the top
     # core: RP2350B turned 90 degrees CCW, bus side (GPIO0..31) facing the fingers
     'U2': (221.0, 79.0, 90),
     'U3': (208.5, 81.5, 0),                # QSPI flash, left of the QSPI pins
@@ -89,22 +89,18 @@ PLACE = {
     'U8': (226.0, 69.0, 0),                # Z80_CLK buffer, above U2's GPIO40
     'U1': (178.0, 93.0, 0),                # LDO
     'D1': (184.0, 95.5, 0),                # ZX81 5 V in, beside the +5V finger
-    'D2': (197.0, 59.5, 90),               # USB 5 V in
+    'D2': (241.0, 60.5, 90),               # USB 5 V in, beside the USB-C socket
     'U6': (150.0, 84.0, 0),                # EEPROM
     'U5': (150.0, 72.0, 0),                # DS3231MZ RTC
     'BT1': (132.0, YB - 11.25, 0),         # CR2032; coin slides in from the bottom edge
-    # status LEDs: 3 mm THT, legs bent so the body lies on the board and looks up out of
-    # the top edge, 10 mm apart in the space J6 left. Footprint origin is pad 1 (cathode);
-    # turned 180 degrees the body runs up from 1.27 mm above the pads, so with the pads
-    # 2.0 mm below the edge the flange sits 0.73 mm inside it and the dome about 4.6 mm past.
-    # The body's centre is 1.27 mm left of the origin.
-    'D3': (126.0 + 1.27, Y0 + 2.0, 180),   # red
-    'D4': (136.0 + 1.27, Y0 + 2.0, 180),   # green
-    'R22': (126.0, Y0 + 5.5, 0),
-    'R23': (136.0, Y0 + 5.5, 0),
+    # status LEDs, side-looking SMD, lens 0.2 mm inside the top edge, 10 mm apart
+    'D3': (126.0, Y0 + 1.0, 0),            # red
+    'D4': (136.0, Y0 + 1.0, 0),            # green
+    'R22': (126.0, Y0 + 4.0, 0),
+    'R23': (136.0, Y0 + 4.0, 0),
     'H2': (162.0, 93.5, 0),
     'H3': (X0 + 4.0, YB - 3.3, 0),         # case screw posts: lower left, under the line out,
-    'H4': (251.0, Y0 + 4.2, 0),            # top right corner, above the microSD,
+    'H4': (251.0, Y0 + 4.2, 0),            # top right corner, above the USB-C socket,
     'H5': (251.5, 95.8, 0),                # bottom right corner, below the HDMI socket
 }
 
