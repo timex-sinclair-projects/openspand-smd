@@ -16,7 +16,6 @@ diff -ruN -x .git a/HRT.h b/HRT.h
  #endif // _HRT_H_
 diff -ruN -x .git a/HRT_impl.h b/HRT_impl.h
 --- a/HRT_impl.h	2026-12-11 04:50:33
-+++ b/HRT_impl.h	2026-12-13 16:01:21
 @@ -22,6 +22,11 @@
  #include "HRT.h"
  #include "pio_video_code.h"
@@ -181,7 +180,19 @@ diff -ruN -x .git a/HRT_impl.h b/HRT_impl.h
              wait_for_hi(Z80_MREQ);
              wait_for_hi(Z80_RFSH);
              set_data_in();
-@@ -149,7 +244,17 @@
+@@ -135,6 +230,11 @@
+     else
+     {   // Ram refresh read without video does nothing,
+         // but make sure the pixels are the correct colour.
++        // OpenSpand Card: a HALT fetched from the echo ends a display line (dvi_impl.h).
++        if ((z80Addr > executeMax) && (gpio_get(Z80_HALT) == 1))
++        {
++            dvi_capture_line_end();
++        }
+         wait_for_lo(Z80_RFSH);
+         wait_for_lo(Z80_MREQ);
+         pixel_data_push(borderInverter);
+@@ -149,7 +249,17 @@
  {   // memory read
      uint16_t z80Addr = z80_addr_get();
      uint8_t z80Data = zx81MemRead(z80Addr);
@@ -200,7 +211,7 @@ diff -ruN -x .git a/HRT_impl.h b/HRT_impl.h
      wait_for_hi(Z80_MREQ);
      wait_for_hi(Z80_RD);
      set_data_in();
-@@ -419,8 +524,37 @@
+@@ -419,8 +529,37 @@
      }
      else
      {
@@ -238,7 +249,7 @@ diff -ruN -x .git a/HRT_impl.h b/HRT_impl.h
              case (OPENSPAND_LO):
                  // zxpand buffer read
                  z80Data = latd;
-@@ -456,12 +590,25 @@
+@@ -456,12 +595,25 @@
                      z80Data = PSG_readIO(psg0);
                  }
                  break;
@@ -264,7 +275,7 @@ diff -ruN -x .git a/HRT_impl.h b/HRT_impl.h
                  wait_for_hi(Z80_IORQ);
                  wait_for_hi(Z80_RD);
                  return;
-@@ -470,6 +617,10 @@
+@@ -470,6 +622,10 @@
          wait_for_hi(Z80_IORQ);
          wait_for_hi(Z80_RD);
          set_data_in();
@@ -275,7 +286,7 @@ diff -ruN -x .git a/HRT_impl.h b/HRT_impl.h
      }
  }
  
-@@ -481,6 +632,7 @@
+@@ -481,6 +637,7 @@
      {   // ANY IO-write ends VSYNC and restarts lineCounter
          vsync_off();
          line_counter_restart();
@@ -283,7 +294,7 @@ diff -ruN -x .git a/HRT_impl.h b/HRT_impl.h
      }
      switch (z80Addr & 0xFF) // 8-bit addr lo
      {
-@@ -689,8 +841,17 @@
+@@ -689,8 +846,17 @@
                  multicore_doorbell_set_other_core(doorbell_psg_write);
              }
              break;
@@ -301,7 +312,7 @@ diff -ruN -x .git a/HRT_impl.h b/HRT_impl.h
              // Prepare for coming keyboard scan,
              // which can only occur if NMI is disabled.
              key_joy_update();
-@@ -698,18 +859,17 @@
+@@ -698,6 +864,12 @@
          case (0xFE): // enable NMI generator
              NMI_generator = 1;
              break;
@@ -314,17 +325,17 @@ diff -ruN -x .git a/HRT_impl.h b/HRT_impl.h
          default:
              break;
      }
-     wait_for_hi(Z80_IORQ);
+@@ -705,11 +877,4 @@
      wait_for_hi(Z80_WR);
--}
--
+ }
+ 
 -void iorq_m1(void)
 -{   // INTACK restarts hsync_counter
 -    wait_for_hi(Z80_IORQ);
 -    wait_for_hi(Z80_M1);
 -    raster_restart();
- }
- 
+-}
+-
  #endif // _HRT_IMPL_H_
 diff -ruN -x .git a/OpenSpand_SW.ino b/OpenSpand_SW.ino
 --- a/OpenSpand_SW.ino	2026-12-11 04:50:33
@@ -818,8 +829,7 @@ diff -ruN -x .git a/config_impl.h b/config_impl.h
                      case 'V': // toggle video mode
 diff -ruN -x .git a/dvi_impl.h b/dvi_impl.h
 --- a/dvi_impl.h	1969-12-31 19:00:00
-+++ b/dvi_impl.h	2026-12-13 16:00:39
-@@ -0,0 +1,705 @@
+@@ -0,0 +1,729 @@
 +/*
 +DVI out over HSTX for the OpenSpand Card v0.2, in place of upstream's composite video.
 +
@@ -908,10 +918,16 @@ diff -ruN -x .git a/dvi_impl.h b/dvi_impl.h
 +
 +#define DVI_RING_SIZE       4096 // power of 2
 +#define DVI_FRAME_MARK      0x80000000u
-+// A frame with fewer pixel bytes than this held no picture (see dvi_drain). OpenSpand
-+// always gives the ZX81 at least 16K, so the display file is never collapsed and even
-+// a blank screen sends 24 x 8 x 32 = 6,144 bytes.
++// A frame with fewer pixel bytes than this, and fewer line ends (below), held no picture
++// (see dvi_drain). With a full display file even a blank screen sends 24 x 8 x 32 =
++// 6,144 bytes. But LOAD restores the display file as it was saved, and one saved on a
++// 1K machine is collapsed: after loading it, "0/0" alone sends 24 bytes.
 +#define DVI_FRAME_BYTES_MIN 256
++// So the HALT that ends each of the 192 display lines, fetched from the echo above
++// executeMax, goes in the ring too (dvi_capture_line_end()): the display routine ran.
++// FAST mode never sends one. A frame with this many is a picture, however few bytes.
++#define DVI_FRAME_LINES_MIN 96
++#define DVI_LINE_MARK       0x40000000u
 +
 +volatile uint32_t dviRing[DVI_RING_SIZE];
 +// Chroma 81: each entry's colours, ink in bits 0-3 and paper in bits 4-7 (Chroma's own
@@ -930,6 +946,14 @@ diff -ruN -x .git a/dvi_impl.h b/dvi_impl.h
 +    if (port & CHROMA_PORT_ON)
 +        dviAttrRing[h & (DVI_RING_SIZE - 1)] = zx81Mem[chroma_attr_addr(port, m1Addr, code, row)];
 +    dviRing[h & (DVI_RING_SIZE - 1)] = pixels | (t & 0x1FF) << 8 | (y & 0x1FF) << 17;
++    dviRingHead = h + 1;
++}
++
++// Core 1, at the HALT that ends a display line.
++static __force_inline void dvi_capture_line_end(void)
++{
++    uint32_t h = dviRingHead;
++    dviRing[h & (DVI_RING_SIZE - 1)] = DVI_LINE_MARK;
 +    dviRingHead = h + 1;
 +}
 +
@@ -958,6 +982,7 @@ diff -ruN -x .git a/dvi_impl.h b/dvi_impl.h
 +static volatile uint8_t dviShow = 0, dviDraw = 1, dviReady = 0xFF; // 0xFF: no new frame yet
 +static uint32_t dviRingTail;
 +static unsigned dviFrameBytes; // pixel bytes since the last frame mark
++static unsigned dviFrameLines; // line ends since the last frame mark
 +static int dviDrawBorder = -1; // the border dviDraw was cleared to, if nothing is drawn since
 +
 +static void __not_in_flash_func(dvi_fb_clear)(uint8_t fb)
@@ -1031,14 +1056,16 @@ diff -ruN -x .git a/dvi_impl.h b/dvi_impl.h
 +            // length isn't a safe test: it measured 310 lines on a TS1000, not 262, and
 +            // a TS1500 failed a 300 to 320 window.
 +            unsigned bytes = dviFrameBytes;
++            unsigned lines = dviFrameLines;
 +            // A program that reads the keyboard and then OUTs in a tight loop (a sound
 +            // routine, say) ends tens of thousands of these a second. Clearing the
 +            // 9,600-byte buffer for each one kept core 0 in this IRQ, loop() never fed
 +            // the watchdog, and the card reset the computer. With nothing drawn since
 +            // the buffer was last cleared to this border, there is nothing to do.
-+            if (bytes == 0 && dviDrawBorder == borderInverter)
++            if (bytes == 0 && lines == 0 && dviDrawBorder == borderInverter)
 +                continue;
 +            dviFrameBytes = 0;
++            dviFrameLines = 0;
 +            int first = dviFrameFirst;
 +            dviFrameFirst = -1;
 +            // The most common line start this frame (the earliest, on a tie).
@@ -1051,32 +1078,37 @@ diff -ruN -x .git a/dvi_impl.h b/dvi_impl.h
 +                }
 +                dviStarts[i] = 0;
 +            }
-+            if (bytes < DVI_FRAME_BYTES_MIN) {
++            const bool sparse = bytes < DVI_FRAME_BYTES_MIN;
++            if (sparse && lines < DVI_FRAME_LINES_MIN) {
 +                dvi_fb_clear(dviDraw);
 +                dviDrawBorder = borderInverter;
 +                continue;
 +            }
-+            if (mode == dviSlot) {
-+                dviSlotVotes = 0;
-+            } else if (mode == dviSlotNew) {
-+                if (++dviSlotVotes >= DVI_ANCHOR_FRAMES) {
-+                    dviSlot = mode;
++            // A sparse frame (a collapsed display file) shows only some of its lines, so
++            // its first line and line starts don't say where the picture is: no vote.
++            if (!sparse) {
++                if (mode == dviSlot) {
 +                    dviSlotVotes = 0;
++                } else if (mode == dviSlotNew) {
++                    if (++dviSlotVotes >= DVI_ANCHOR_FRAMES) {
++                        dviSlot = mode;
++                        dviSlotVotes = 0;
++                    }
++                } else {
++                    dviSlotNew = mode;
++                    dviSlotVotes = 1;
 +                }
-+            } else {
-+                dviSlotNew = mode;
-+                dviSlotVotes = 1;
-+            }
-+            if (first == dviAnchor) {
-+                dviAnchorVotes = 0;
-+            } else if (first == dviAnchorNew) {
-+                if (++dviAnchorVotes >= DVI_ANCHOR_FRAMES) {
-+                    dviAnchor = first;
++                if (first == dviAnchor) {
 +                    dviAnchorVotes = 0;
++                } else if (first == dviAnchorNew) {
++                    if (++dviAnchorVotes >= DVI_ANCHOR_FRAMES) {
++                        dviAnchor = first;
++                        dviAnchorVotes = 0;
++                    }
++                } else {
++                    dviAnchorNew = first;
++                    dviAnchorVotes = 1;
 +                }
-+            } else {
-+                dviAnchorNew = first;
-+                dviAnchorVotes = 1;
 +            }
 +            // Hand the frame over and choose the next buffer in one step. If the line
 +            // interrupt took a frame in the middle of this, the buffer chosen could be
@@ -1091,6 +1123,8 @@ diff -ruN -x .git a/dvi_impl.h b/dvi_impl.h
 +            restore_interrupts(irqs);
 +            dvi_fb_clear(next);
 +            dviDrawBorder = borderInverter;
++        } else if (v & DVI_LINE_MARK) {
++            dviFrameLines++;
 +        } else {
 +            dviFrameBytes++;
 +            dvi_fb_put(v, attr);
@@ -1641,15 +1675,21 @@ diff -ruN -x .git a/globals_impl.h b/globals_impl.h
      {
          testCheckSum += persistentVariables[i];
      }
-@@ -352,6 +360,7 @@
+@@ -352,8 +360,13 @@
          memcpy(baseRom, zxRoms[romUsed][ROM_BAS], romSize);
          memcpy(overlayRom, zxRoms[romUsed][ROM_OVL], romSize);
          memcpy(v649Rom, zx81Rom, 8192);
 +        vdp_rom_latch_build(); // OpenSpand Card: the TMS ROM's latch, from overlayRom
      }
  
++    // OpenSpand Card: upstream ignored lowWanted, so POKE 16,7 and 16,8 and ZXPAND's
++    // memory commands (M=L, M=H, M=8-40...) left the 8K as the menu had it. Like the
++    // menu, this changes the setting until power-off unless saved with S.
++    ramLowSize = lowWanted ? 8 : 0;
      overlay_rom_set();
-@@ -490,6 +499,16 @@
+ 
+     executeMax = (32 * 1024) - 1;
+@@ -490,6 +503,16 @@
              memBlockMirrorMask[5] = memBlockMirrorMask[1];
              memBlockMirrorMask[6] = memBlockMirrorMask[2];
              memBlockMirrorMask[7] = memBlockMirrorMask[3];
@@ -1666,7 +1706,7 @@ diff -ruN -x .git a/globals_impl.h b/globals_impl.h
              break;
          default:
          case (32):
-@@ -527,6 +546,16 @@
+@@ -527,6 +550,16 @@
              memBlockMirrorMask[5] = 8191;
              memBlockMirrorMask[6] = memBlockMirrorMask[2];
              memBlockMirrorMask[7] = memBlockMirrorMask[3];
@@ -1683,7 +1723,7 @@ diff -ruN -x .git a/globals_impl.h b/globals_impl.h
              break;
          case (48):
              // 16-64k ram region
-@@ -565,6 +594,56 @@
+@@ -565,6 +598,56 @@
              memBlockMirrorMask[7] = 8191;
              break;
      }
@@ -1740,7 +1780,7 @@ diff -ruN -x .git a/globals_impl.h b/globals_impl.h
  }
  
  void gfx_mode_set(uint8_t wantedMode)
-@@ -629,6 +708,15 @@
+@@ -629,6 +712,15 @@
      {   // default to the 649 ROM if invalid value
          refreshFrom649Rom = 1;
      }
@@ -1756,7 +1796,18 @@ diff -ruN -x .git a/globals_impl.h b/globals_impl.h
      rom_ram_set(true, romUsed, ramLowSize, ramSize);
      gfx_mode_set(gfxMode);
      joy_mode_set(joyMode);
-@@ -1292,6 +1380,7 @@
+@@ -1267,7 +1359,9 @@
+     if (globalData[globalIndex - 2] == 227)
+     {
+        modifyBytes = stop;
+-       globalData[globalIndex - 3] = 0;
++       // OpenSpand Card: the ROM sends NAME, STOP, 0. Upstream zeroed globalIndex - 3,
++       // the name's last letter, so "FTARG<STOP>" looked for FTAR.
++       globalData[globalIndex - 2] = 0;
+     }
+     p = globalData;
+     deZeddify(p);
+@@ -1292,6 +1386,7 @@
      }
      else
      {
@@ -1764,7 +1815,7 @@ diff -ruN -x .git a/globals_impl.h b/globals_impl.h
          if (*p == '$')
          {
              uart_init(zxSerialUart, 38400);
-@@ -1302,6 +1391,7 @@
+@@ -1302,6 +1397,7 @@
              ret = 0x40;
              sb = 0;
          }
@@ -2185,6 +2236,19 @@ diff -ruN -x .git a/leds_impl.h b/leds_impl.h
      pwm_init(pwmSliceLEDS, &configGREEN, true);
      led_red_forced_off();
      led_green_forced_off();
+diff -ruN -x .git a/long_commands_impl.h b/long_commands_impl.h
+--- a/long_commands_impl.h	2026-12-15 16:04:39
++++ b/long_commands_impl.h	2026-12-15 16:04:47
+@@ -704,7 +704,8 @@
+                                             I2C_BUS.requestFrom(i2cAddr, i2cRecvLen);
+                                             for (int i = 0; i < i2cRecvLen; i++)
+                                             {
+-                                                zx81MemWrite(i2cAddr + 3 + i2cSendLen + i, I2C_BUS.read());
++                                                // OpenSpand Card: at the buffer (upstream wrote it at i2cAddr, the device address)
++                                                zx81MemWrite(addr + 3 + i2cSendLen + i, I2C_BUS.read());
+                                             }
+                                             i2cPauseBackground = false;
+                                             globalData[0] = 0; // 0: all done, 1: string, 2: code
 diff -ruN -x .git a/pins.h b/pins.h
 --- a/pins.h	2026-12-11 04:50:33
 +++ b/pins.h	2026-12-11 14:35:28
