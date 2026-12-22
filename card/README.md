@@ -21,8 +21,8 @@ check state.
 
 ```
  ┌──────────────────────────────────────────────────────────────────────┐
- │ SPI        ▲R   ▲G     ▲RESET ▲CONFIG ▲BOOT ▲RUN  USB-C       ┌──────┤
- ├─────┐ U4                                                      │ SD  ►│
+ │ SPI        ▲R   ▲G     ▲RESET ▲CONFIG ▲BOOT ▲RUN  ▲SD         ┌──────┤
+ ├─────┐ U4                                                      │USB-C►│
  │◄DE-9│                                                         ├──────┤
  ├─────┘                                         RP2350B         │HDMI ►│
  │                                                               └──────┤
@@ -47,9 +47,9 @@ check state.
   edge connector, and subtract 6 mm. Set `RIGHT_OVERHANG` in `tools/gen_pcb.py` to the
   result and rerun the pipeline.
 - **Connectors**: on the left edge, the SPI header (J6) at the top and the DE-9 joystick port
-  below it, with the joystick's I/O expander (U4) just inboard. On the right edge, the microSD
-  (the card goes in from the side) above the HDMI socket. Along the top edge: the two status
-  LEDs, four buttons and USB-C. There's no SWD header; flash over USB with BOOTSEL.
+  below it, with the joystick's I/O expander (U4) just inboard. On the right edge, USB-C above
+  the HDMI socket. Along the top edge: the two status LEDs, four buttons and the microSD (the
+  card goes in from the top). There's no SWD header; flash over USB with BOOTSEL.
   The buttons are named on the silkscreen: RESET and CONFIG, as on OpenSpand, plus BOOTSEL
   and RUN for the RP2350B (upstream has BOOTSEL on its Pico module and RUN only as a pin).
   The DE-9 stands about 12.5 mm off the board (the HDMI socket about 6.5 mm), so sockets on
@@ -60,15 +60,12 @@ check state.
   plunger tip is about 5.8 mm past it, and the plunger's axis is 3.5 mm above the component
   side. The four sit at 49.5, 62.7, 75.9 and 89.1 mm from the card's left edge (RESET, CONFIG,
   BOOTSEL, RUN). The body is 7.5 mm wide.
-- **Status LEDs through the top of the case**: D3 (red) and D4 (green) are 3 mm diffused
-  through-hole LEDs (Kingbright WP710A10ID and WP710A10GD), hand-fitted (DNP for JLC). Bend
-  the legs 90° about 1.3 mm from the flange so the body lies on the component side and looks
-  up out of the top edge, like the buttons: the flange sits 0.7 mm inside the edge, the dome
-  about 4.6 mm past it, and the LED's axis is 2 mm above the board. Their centres are 26 and
-  36 mm from the card's left edge, 10 mm apart, with about 4 mm clear to H1 and 6 mm to
-  RESET. The flat (cathode) side goes to the square pad. Each runs from 3.3 V through 2.2 kΩ
-  (R22, R23), about 0.6 mA red and 0.5 mA green: a soft glow from a diffused LED, not a glare.
-  For brighter, drop the resistors (not below 330 Ω); for dimmer, raise them.
+- **Status LEDs through the top of the case**: D3 (red) and D4 (green) are Lite-On
+  LTST-S270KRKT and LTST-S270KGKT side-looking SMD LEDs, fitted by JLC. Their lenses sit
+  0.2 mm inside the top edge and look out through it, 26 and 36 mm from the card's left
+  edge, 10 mm apart. Each runs from 3.3 V through 2.2 kΩ (R22, R23), about 0.6 mA red and
+  0.5 mA green, so they glow rather than glare. For brighter, drop the resistors (not below
+  330 Ω); for dimmer, raise them.
 - **1.2 V core LDO instead of the RP2350's switcher**: an ME6211C12 (U9) feeds DVDD, so there's
   no inductor and none of the switcher's layout rules. The RP2350 datasheet allows this
   (section 6.3.7): VREG_LX is left open, VREG_FB is grounded, and VREG_VIN and VREG_AVDD stay
@@ -100,7 +97,7 @@ check state.
   firmware's `GET TIM` / `GET DAT` and time and date screens work unchanged. Backup is a
   plain CR2032 (BT1) that slides in from the bottom edge; there's no charger.
 - **Five M3 holes** (3.2 mm, unplated) for screw posts in a case: top left, between the SPI
-  header and the LEDs (H1); lower left corner (H3); top right corner, above the microSD (H4); bottom right, in
+  header and the LEDs (H1); lower left corner (H3); top right corner, above the USB-C socket (H4); bottom right, in
   the corner below the HDMI socket (H5); and one near the bottom middle (H2).
 
 ## What changed from SMD2
@@ -139,24 +136,24 @@ B.Cu.
 
 Fully routed on four layers (signal, GND, power, signal). DRC with schematic parity and a
 zone refill reports no copper, clearance, edge or unconnected errors; what remains is
-silkscreen only (reference text over copper, overlapping or near the edge), which the fab
-clips. ERC is clean.
+a few silkscreen warnings (text near the edge or over copper), which the fab clips. ERC is
+clean.
 
 | | Card rev 0.2 | Card rev 0.1 | SMD2 |
 | --- | --- | --- | --- |
-| Vias | 250 | 301 | 268 |
+| Vias | 251 | 301 | 268 |
 | Signal vias | 118 | 150 | 126 |
-| Track length | 3367 mm | 3545 mm | 3520 mm |
-| Z80 bus track | 1174 mm | 1095 mm | 1319 mm |
+| Track length | 3393 mm | 3545 mm | 3520 mm |
+| Z80 bus track | 1152 mm | 1095 mm | 1319 mm |
 
 The Z80 bus is shorter than on SMD2 because the fingers run right under U2. Rev 0.2 has less
 track and fewer vias than rev 0.1 because the audio DAC, line out and UART header at the
 left end are gone. The eight TMDS lines are 23 to 26 mm long with no vias; the two halves of
-each pair are within 0.5 mm of each other. Freerouting closed every connection (the first
-run left RUN open, and a second run with 200 passes closed it), and no signal runs on the
-inner planes. The only inner-layer copper is the +1V2 core rail, a short spur on In2 as on
-SMD2. The silkscreen warnings went up from rev 0.1 (mostly references overlapping in the
-column of 0402 resistors). The fab clips silkscreen off exposed copper.
+each pair are within 0.5 mm of each other. Freerouting closed every connection with 200
+passes, and no signal runs on the inner planes. The only inner-layer copper is the +1V2
+core rail, a short spur on In2 as on SMD2. Only the connectors (J) and solder jumpers (JP) keep their references on the
+silkscreen, with the button names and the text on the back; the other references are on
+F.Fab, where the assembly drawing shows them. The fab clips silkscreen off exposed copper.
 
 ![Copper layers](docs/copper-card.png)
 
@@ -493,6 +490,10 @@ useful after a rule-only change in `gen_pcb.py`.
   a 0.3 mm track tree on In2, cut into the +3V3 plane.
 - **Fingers.** A rule area over the tongue bans vias and pours. The GND fingers (on the
   back) are tied to the plane by a short stub and a via just above the tongue.
+- **HDMI shield pins.** A rule area on F.Cu behind the HDMI socket's pins, under its body,
+  bans tracks and vias but not the pour, so the GND pour always reaches the TMDS shield pins
+  (2, 5, 8, 11) from behind. Without it a route wrapped round the end of the pins (+5V, on
+  its way down from the USB-C socket) can leave them on stranded slivers of pour.
 - **Pre-routes.** VREG_AVDD, the QSPI flash bus and the USB
   pair are maze-routed before the autorouter runs, because they're boxed in around the
   RP2350B. So are the eight TMDS lines, from U2's HSTX pins through R24..R31 and the ESD
@@ -520,8 +521,7 @@ Fab files go to `hardware/fab/`: `OpenSpand-Card-gerbers.zip`, `BOM-JLCPCB.csv`,
   plates the fingers with hard gold, which wears far better than ENIG in a socket.
 - The tongue has no vias and no copper pour, and the inner planes stop at the body, so the
   bevel cuts nothing but the fingers' ends.
-- Hand-fit: DE-9 (J4), the four buttons (SW1–SW4, C&K PTS645VL83-2 LFS), the two 3 mm
-  LEDs (D3, D4) and the optional pin header. The HDMI socket (J8, Molex 208658-1001, LCSC C916313) is SMD with through-hole
+- Hand-fit: DE-9 (J4), the four buttons (SW1–SW4, C&K PTS645VL83-2 LFS), and the optional pin header. The HDMI socket (J8, Molex 208658-1001, LCSC C916313) is SMD with through-hole
   shell tabs, so JLC fits it; it uses KiCad's own footprint for that part.
 
 ## License
