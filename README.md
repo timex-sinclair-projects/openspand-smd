@@ -164,6 +164,7 @@ card/                 OpenSpand Card (the main design)
     chromatest/       Chroma 81 colour: host test and a ZX81 test program
   docs/               renders
 bus/                  ZX81 Bus, three-slot backplane, same structure
+  case/               3D-printable case for the bus, by Joe VandeZande
 ```
 
 The schematics and PCBs are generated: edit `design.py` and regenerate, as described in

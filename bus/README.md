@@ -62,6 +62,8 @@ results yet: go through [the checks below](#check-before-ordering) before pluggi
 - **Five M3 holes** (3.2 mm) for an enclosure: three down the left edge (between the slots
   and beside the jack) and two down the right edge, between the slots.
 
+A 3D-printable case by Joe VandeZande is in [case/](case/README.md).
+
 ## Which way round
 
 Every connector has position 1 on the left (seen from above, standing in front of the
