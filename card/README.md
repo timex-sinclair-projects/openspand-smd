@@ -136,8 +136,8 @@ B.Cu.
 
 Fully routed on four layers (signal, GND, power, signal). DRC with schematic parity and a
 zone refill reports no copper, clearance, edge or unconnected errors; what remains is
-silkscreen only (reference text over copper, overlapping or near the edge), which the fab
-clips. ERC is clean.
+a few silkscreen warnings (text near the edge or over copper), which the fab clips. ERC is
+clean.
 
 | | Card rev 0.2 | Card rev 0.1 | SMD2 |
 | --- | --- | --- | --- |
@@ -152,8 +152,9 @@ left end are gone. The eight TMDS lines are 23 to 26 mm long with no vias; the t
 each pair are within 0.5 mm of each other. Freerouting closed every connection (the first
 run left RUN open, and a second run with 200 passes closed it), and no signal runs on the
 inner planes. The only inner-layer copper is the +1V2 core rail, a short spur on In2 as on
-SMD2. The silkscreen warnings went up from rev 0.1 (mostly references overlapping in the
-column of 0402 resistors). The fab clips silkscreen off exposed copper.
+SMD2. Only the connectors (J) and solder jumpers (JP) keep their references on the
+silkscreen, with the button names and the text on the back; the other references are on
+F.Fab, where the assembly drawing shows them. The fab clips silkscreen off exposed copper.
 
 ![Copper layers](docs/copper-card.png)
 

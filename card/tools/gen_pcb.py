@@ -247,6 +247,19 @@ def button_labels(board):
         board.Add(t)
 
 
+# References kept on the silkscreen: the connectors and the solder jumpers, which someone
+# fitting or using the card needs to find. Every other reference goes to F.Fab, where the
+# assembly drawing still shows it.
+SILK_REFS = ('J', 'JP')
+
+
+def hide_references(board):
+    for fp in board.GetFootprints():
+        ref = fp.GetReference()
+        if ref.rstrip('0123456789') not in SILK_REFS:
+            fp.Reference().SetLayer(pcbnew.F_Fab)
+
+
 def main():
     board = pcbnew.NewBoard(OUT)
     board.SetCopperLayerCount(4)
@@ -410,6 +423,7 @@ def main():
         placed.append(courtyard(fp))
 
     button_labels(board)
+    hide_references(board)
 
     # ---- planes: In1 GND, In2 +3V3
     for layer, net in ((pcbnew.In1_Cu, 'GND'), (pcbnew.In2_Cu, '+3V3')):
