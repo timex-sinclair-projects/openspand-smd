@@ -141,18 +141,18 @@ clean.
 
 | | Card rev 0.2 | Card rev 0.1 | SMD2 |
 | --- | --- | --- | --- |
-| Vias | 250 | 301 | 268 |
-| Signal vias | 118 | 150 | 126 |
-| Track length | 3367 mm | 3545 mm | 3520 mm |
-| Z80 bus track | 1174 mm | 1095 mm | 1319 mm |
+| Vias | 263 | 301 | 268 |
+| Signal vias | 130 | 150 | 126 |
+| Track length | 3300 mm | 3545 mm | 3520 mm |
+| Z80 bus track | 1187 mm | 1095 mm | 1319 mm |
 
 The Z80 bus is shorter than on SMD2 because the fingers run right under U2. Rev 0.2 has less
 track and fewer vias than rev 0.1 because the audio DAC, line out and UART header at the
 left end are gone. The eight TMDS lines are 23 to 26 mm long with no vias; the two halves of
-each pair are within 0.5 mm of each other. Freerouting closed every connection (the first
-run left RUN open, and a second run with 200 passes closed it), and no signal runs on the
-inner planes. The only inner-layer copper is the +1V2 core rail, a short spur on In2 as on
-SMD2. Only the connectors (J) and solder jumpers (JP) keep their references on the
+each pair are within 0.5 mm of each other. Freerouting left one connection open, Z80_D2,
+and `finish.py` closed it with 8.8 mm on In1 beside U2, a short slot in the GND plane that
+doesn't split it. Apart from that, no signal runs on the inner planes: the other
+inner-layer copper is the +1V2 core rail, a short spur on In2 as on SMD2. Only the connectors (J) and solder jumpers (JP) keep their references on the
 silkscreen, with the button names and the text on the back; the other references are on
 F.Fab, where the assembly drawing shows them. The fab clips silkscreen off exposed copper.
 
