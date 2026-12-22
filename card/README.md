@@ -141,18 +141,17 @@ clean.
 
 | | Card rev 0.2 | Card rev 0.1 | SMD2 |
 | --- | --- | --- | --- |
-| Vias | 263 | 301 | 268 |
-| Signal vias | 130 | 150 | 126 |
-| Track length | 3300 mm | 3545 mm | 3520 mm |
-| Z80 bus track | 1187 mm | 1095 mm | 1319 mm |
+| Vias | 251 | 301 | 268 |
+| Signal vias | 118 | 150 | 126 |
+| Track length | 3393 mm | 3545 mm | 3520 mm |
+| Z80 bus track | 1152 mm | 1095 mm | 1319 mm |
 
 The Z80 bus is shorter than on SMD2 because the fingers run right under U2. Rev 0.2 has less
 track and fewer vias than rev 0.1 because the audio DAC, line out and UART header at the
 left end are gone. The eight TMDS lines are 23 to 26 mm long with no vias; the two halves of
-each pair are within 0.5 mm of each other. Freerouting left one connection open, Z80_D2,
-and `finish.py` closed it with 8.8 mm on In1 beside U2, a short slot in the GND plane that
-doesn't split it. Apart from that, no signal runs on the inner planes: the other
-inner-layer copper is the +1V2 core rail, a short spur on In2 as on SMD2. Only the connectors (J) and solder jumpers (JP) keep their references on the
+each pair are within 0.5 mm of each other. Freerouting closed every connection with 200
+passes, and no signal runs on the inner planes. The only inner-layer copper is the +1V2
+core rail, a short spur on In2 as on SMD2. Only the connectors (J) and solder jumpers (JP) keep their references on the
 silkscreen, with the button names and the text on the back; the other references are on
 F.Fab, where the assembly drawing shows them. The fab clips silkscreen off exposed copper.
 
@@ -491,6 +490,10 @@ useful after a rule-only change in `gen_pcb.py`.
   a 0.3 mm track tree on In2, cut into the +3V3 plane.
 - **Fingers.** A rule area over the tongue bans vias and pours. The GND fingers (on the
   back) are tied to the plane by a short stub and a via just above the tongue.
+- **HDMI shield pins.** A rule area on F.Cu behind the HDMI socket's pins, under its body,
+  bans tracks and vias but not the pour, so the GND pour always reaches the TMDS shield pins
+  (2, 5, 8, 11) from behind. Without it a route wrapped round the end of the pins (+5V, on
+  its way down from the USB-C socket) can leave them on stranded slivers of pour.
 - **Pre-routes.** VREG_AVDD, the QSPI flash bus and the USB
   pair are maze-routed before the autorouter runs, because they're boxed in around the
   RP2350B. So are the eight TMDS lines, from U2's HSTX pins through R24..R31 and the ESD

@@ -453,6 +453,24 @@ def main():
     for (x, y) in ((TX0, YB), (TX1, YB), (TX1, Y0 + H), (TX0, Y0 + H)):
         poly.Append(MM(x), MM(y))
     board.Add(z)
+    # behind the HDMI socket's pins, under its body: no tracks or vias on F.Cu, so the GND
+    # pour always reaches the TMDS shield pins (2, 5, 8, 11) from behind. Their only other
+    # way to ground is a thin sliver between the pairs, which a track wrapped round the
+    # pins (as +5V once was) cuts off.
+    z = pcbnew.ZONE(board)
+    z.SetIsRuleArea(True)
+    z.SetLayer(pcbnew.F_Cu)
+    z.SetDoNotAllowVias(True)
+    z.SetDoNotAllowTracks(True)
+    z.SetDoNotAllowZoneFills(False)
+    z.SetDoNotAllowPads(False)
+    z.SetDoNotAllowFootprints(False)
+    z.SetZoneName('hdmi-shield')
+    poly = z.Outline()
+    poly.NewOutline()
+    for (x, y) in ((247.4, 77.5), (251.0, 77.5), (251.0, 89.5), (247.4, 89.5)):
+        poly.Append(MM(x), MM(y))
+    board.Add(z)
     board.SetLayerType(pcbnew.In1_Cu, pcbnew.LT_POWER)
     board.SetLayerType(pcbnew.In2_Cu, pcbnew.LT_POWER)
 
