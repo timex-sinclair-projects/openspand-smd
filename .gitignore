@@ -16,3 +16,5 @@ card/firmware/bustest/build/
 upstream/
 card/firmware/chromatest/build/
 card/firmware/vdptest/vdpshim.so
+card/firmware/dist/
+web-updater/release/

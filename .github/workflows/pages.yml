@@ -1,0 +1,66 @@
+name: Firmware page
+
+# Publishes web-updater/ to GitHub Pages with the latest release's firmware.
+# The firmware is copied into the site because browsers can't fetch GitHub
+# release files from another site (no CORS). Needs Settings > Pages > Source
+# set to "GitHub Actions".
+on:
+  release:
+    types: [released]
+  push:
+    branches: [main]
+    paths: ['web-updater/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-${{ github.event_name == 'release' && 'release' || 'deploy' }}
+  cancel-in-progress: false
+
+jobs:
+  # The github-pages environment only takes deployments from main, and a
+  # release's run belongs to its tag. So a release starts a run on main.
+  from-release:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  deploy:
+    if: github.event_name != 'release'
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Add the latest release's firmware
+        id: site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=$(gh release list --exclude-drafts --exclude-pre-releases --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
+          if [ -z "$TAG" ]; then echo "::notice::No release yet, so nothing to publish."; exit 0; fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          gh release download "$TAG" --pattern openspand-card.uf2 --pattern SHA256SUMS --dir _rel
+          (cd _rel && sha256sum --check --ignore-missing SHA256SUMS)
+          node web-updater/test/flasher.test.mjs _rel/openspand-card.uf2
+          mkdir _site
+          cp -R web-updater/{index.html,updater.css,app.js,flasher.js,vendor} _site/
+          web-updater/build-payload.sh "$TAG" _rel/openspand-card.uf2 _site
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.site.outputs.tag
+        with:
+          path: _site
+      - name: Deploy
+        id: deployment
+        if: steps.site.outputs.tag
+        uses: actions/deploy-pages@v5

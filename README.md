@@ -23,13 +23,10 @@ ZX81's connector. All the SMD parts are on the component side, which faces the Z
 The project is for American ZX81s and Timex Sinclair 1000s, which run at 60 Hz. UK 50 Hz
 machines are out of scope.
 
-**Status: unverified prototype (rev 0.2), fully routed.** Rev 0.2 replaces rev 0.1's VGA
-socket with DVI on an HDMI socket, driven by the RP2350's HSTX block, and sends sound over
-HDMI ([issue 7](https://github.com/timex-sinclair-projects/openspand-smd/issues/7)). ERC is
-clean, the PCB matches the schematic, and DRC shows no clearance, edge or unconnected
-errors (only silkscreen warnings). Rev 0.2 cards have been built, but there are no test
-results yet for the board or its firmware, and the firmware has no HDMI picture or sound so
-far. The firmware here is for v0.2 only. Review the design before you order.
+**Status: working prototype (rev 0.2).** Rev 0.2 cards have been built and run in TS1000s
+and a TS1500, with the picture and sound over HDMI
+([test results](card/TEST-RESULTS.md)). The firmware here is for v0.2 only. Review the
+design before you order.
 
 The full write-up (form factor, finger convention, routing results, regenerating) is in
 [card/README.md](card/README.md).
@@ -48,8 +45,8 @@ chips themselves on a 4-layer board:
 | RTC | DS1307 module | DS3231MZ (built-in resonator, no crystal) + CR2032 |
 | Settings EEPROM (0x50) | AT24C32 on RTC module | FT24C32A |
 | I/O expander (0x27) | MCP23009 DIP-18 | MCP23009 SSOP-20 (same chip: 5 V-tolerant open-drain joystick inputs) |
-| Audio | UDA1334 module | HDMI audio (firmware not written yet) |
-| Composite video | pin header | DVI on an HDMI socket, 60 Hz, via HSTX (firmware not written yet) |
+| Audio | UDA1334 module | HDMI audio |
+| Composite video | pin header | DVI on an HDMI socket, 60 Hz, via HSTX |
 | SD card | full-size SD | microSD (TF-01A push-push) |
 | 5 V joystick jumpers | pin-header jumpers | solder jumpers JP1, JP2 (open by default) |
 | Serial port | UART header | none (no GPIO left) |
@@ -63,12 +60,15 @@ with the EEPROM and I/O expander. The CR2032 is only a backup cell; nothing char
 **Don't flash upstream's release UF2s on the card.** They are for another pin map and
 drive pins that are bus and HDMI lines here.
 
-The card needs upstream OpenSpand_SW 0.51.4 (commit c50be4b) with
-[card/firmware/card-pins.patch](card/firmware/card-pins.patch) applied. That is the first
-stage of the port, without HDMI picture or sound. The ZX81's own video output should still
-work. The patched firmware compiles and links against Pico SDK 2.1.1 with stand-ins for the
-Arduino APIs, but there is no flashable build yet: it hasn't been built with arduino-pico
-(see [card/README.md](card/README.md#firmware)).
+**Install or update it from the
+[firmware page](https://timex-sinclair-projects.github.io/openspand-smd/)** in Chrome or Edge,
+or download it from the
+[releases](https://github.com/timex-sinclair-projects/openspand-smd/releases).
+
+It is upstream OpenSpand_SW 0.51.4 (commit c50be4b) with
+[card/firmware/card-pins.patch](card/firmware/card-pins.patch) applied. To build it, run
+`card/firmware/build-release.sh`; [card/README.md](card/README.md#firmware) has the details,
+and [web-updater/README.md](web-updater/README.md) how to make a release.
 
 To test a newly assembled card, use the separate
 [bring-up firmware](card/firmware/bringup/README.md). It tests the hardware and can't boot
