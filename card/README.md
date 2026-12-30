@@ -159,6 +159,10 @@ F.Fab, where the assembly drawing shows them. The fab clips silkscreen off expos
 
 ## Firmware
 
+To install it, use the
+[firmware page](https://timex-sinclair-projects.github.io/openspand-smd/). To build it, run
+`firmware/build-release.sh`, which does the steps below.
+
 `firmware/card-pins.patch` applies to upstream OpenSpand_SW 0.51.4 (commit c50be4b):
 
 ```bash

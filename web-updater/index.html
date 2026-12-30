@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenSpand Card Firmware</title>
+<meta name="description" content="Install or update the firmware of the OpenSpand Card for the ZX81 and Timex Sinclair 1000 from your browser.">
+<link rel="stylesheet" href="updater.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="./">OpenSpand Card</a>
+    <nav class="site-nav" aria-label="Primary">
+      <a href="https://github.com/timex-sinclair-projects/openspand-smd/tree/main/card">About the card</a>
+      <a href="https://codeberg.org/NollKollTroll/OpenSpand/src/branch/main/OpenSpand_manual.md">OpenSpand manual</a>
+      <a href="https://github.com/timex-sinclair-projects/openspand-smd/releases">Releases</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap text">
+  <section class="intro">
+    <div class="slash" aria-hidden="true"></div>
+    <h1>Install or update the firmware</h1>
+    <p>Updates an OpenSpand Card from this page, over its USB-C socket. It takes about a minute.
+       A new card with no firmware installs the same way.</p>
+  </section>
+
+  <div class="callout">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 1 21h22L12 2Zm0 4.5L19.5 19h-15L12 6.5ZM11 10v5h2v-5h-2Zm0 6v2h2v-2h-2Z"/></svg>
+    <div>
+      <p class="callout-title">Only for the OpenSpand Card, rev 0.2</p>
+      <p>That’s the upright card with an HDMI socket. The original OpenSpand and its other
+         versions wire the chip differently and need
+         <a href="https://codeberg.org/NollKollTroll/OpenSpand/src/branch/main/Release%20binaries">their
+         own firmware</a>. This page can’t tell the boards apart.</p>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2><span class="step-label">Step 1</span>What you’re installing</h2>
+    <dl class="kv">
+      <dt>Firmware</dt><dd><span id="version">loading…</span> <a id="source"></a></dd>
+      <dt>Size</dt><dd id="size">—</dd>
+    </dl>
+    <p class="note">Your saved settings and the files on the microSD card aren’t touched.</p>
+  </div>
+
+  <div class="panel">
+    <h2><span class="step-label">Step 2</span>Put the card in boot mode</h2>
+    <ol class="steps">
+      <li><strong>Switch the ZX81 or TS1000 off</strong>, and keep it off until the end. The card
+          can stay plugged in: USB powers it.</li>
+      <li>Connect the card’s USB-C socket to this computer.</li>
+      <li>Hold <kbd>BOOTSEL</kbd>, tap <kbd>RUN</kbd>, then let go of <kbd>BOOTSEL</kbd>.</li>
+    </ol>
+    <p class="note">A drive called <strong>RP2350</strong> appears on the computer. Leave it alone.
+       If the card already has working firmware, you can instead hold <kbd>CONFIG</kbd> while you
+       plug in the USB cable.</p>
+  </div>
+
+  <div class="panel">
+    <h2><span class="step-label">Step 3</span>Install</h2>
+    <div class="hint warn" id="unsupported" hidden>This browser can’t reach the card. Open this page
+      in Chrome or Edge on a computer, or install the file by hand, below.</div>
+    <ol class="stages">
+      <li class="stage" id="st-install" data-state="active">
+        <div class="title">Connect and install</div>
+        <div class="msg" id="install-msg" role="status">Click, then pick “RP2350 Boot” in the browser’s list.</div>
+        <div class="progress" id="install-progress" hidden><div></div></div>
+        <div class="row" style="margin-top:12px">
+          <button id="btn-usb" class="primary" disabled>Connect and install</button>
+        </div>
+      </li>
+    </ol>
+    <details id="trouble">
+      <summary>It won’t connect</summary>
+      <ol class="steps">
+        <li>If the list is empty, do step 2 again. Use a USB cable that carries data, not only power.</li>
+        <li>Close other programs that use the card, such as picotool or Arduino.</li>
+        <li>On Linux, install
+            <a href="https://github.com/raspberrypi/picotool/tree/master/udev">picotool’s udev rule</a>.</li>
+      </ol>
+      <div id="drive-way" hidden>
+        <p class="note">Or write through the RP2350 drive. The page then can’t read the firmware
+           back to check it.</p>
+        <button id="btn-drive" disabled>Pick the RP2350 drive</button>
+      </div>
+    </details>
+  </div>
+
+  <div class="panel" id="done" hidden>
+    <h2 style="color:var(--ok)">Done</h2>
+    <p>Unplug the USB cable, then switch the computer on. The <strong>K</strong> cursor should come up on
+       HDMI.</p>
+    <p class="note">If it starts badly, the old settings may not suit the new firmware. Hold
+       <kbd>RESET</kbd> for about five seconds, until the red light goes out, to go back to the defaults.</p>
+  </div>
+
+  <div class="panel">
+    <details id="by-hand">
+      <summary>Install by hand instead</summary>
+      <p class="note">Works with any browser and computer.</p>
+      <ol class="steps">
+        <li>Download <a id="dl" class="disabled" download>openspand-card.uf2</a>.</li>
+        <li>Put the card in boot mode (step 2).</li>
+        <li>Copy the file to the <strong>RP2350</strong> drive. The card restarts and the drive goes
+            away. A Mac may complain that the disk wasn’t ejected; that’s normal.</li>
+      </ol>
+      <p class="note">SHA-256: <code id="sha" style="overflow-wrap:anywhere">—</code></p>
+    </details>
+  </div>
+
+  <div class="panel" id="log-panel" hidden>
+    <h2>Log</h2>
+    <div id="log"></div>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap text">
+    <p>The firmware is <a href="https://codeberg.org/NollKollTroll/OpenSpand">OpenSpand</a> by
+       NollKollTroll, changed to run on the card. GPL 3; the source is with each release.</p>
+    <p class="muted">Firmware writing uses
+       <a href="https://github.com/piersfinlayson/picoflash">Pico⚡Flash</a> (MIT).
+       <a href="https://github.com/timex-sinclair-projects/openspand-smd/tree/main/web-updater">This page’s source</a>.</p>
+  </div>
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>
